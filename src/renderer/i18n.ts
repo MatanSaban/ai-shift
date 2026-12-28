@@ -476,6 +476,7 @@ const he = {
   'about.welcome': 'מסך ההיכרות',
   'about.homepage': 'האתר של {app}',
   'about.repository': 'קוד המקור',
+  'about.repository.hint': 'הקוד פתוח לכולם. רוצים לשנות או לשפר? תעשו shift ל-{app}.',
   // the last line of the settings; in the place of {by}: the logo, and its name for a screen reader
   'credit.line': 'נבנה ע"י {by} באהבה עבור הקהילה',
   // accounts: allowing moves, disconnecting, adding
@@ -1111,6 +1112,7 @@ const en: Record<Key, string> = {
   'about.welcome': 'Show the introduction',
   'about.homepage': '{app} website',
   'about.repository': 'Source code',
+  'about.repository.hint': 'The code is open to everyone. Want to change or improve it? Give {app} a shift of your own.',
   // the last line of the settings
   'credit.line': 'Built by {by} with love for the community',
   // accounts: allowing moves, disconnecting, adding

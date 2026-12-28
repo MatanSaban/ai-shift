@@ -29,10 +29,10 @@ test('main opens exactly the address of the credit', async () => {
   assert.deepEqual(o.opened, [`web ${ADDRESS}`]);
 });
 
-test('the other places are as they were: the data folder, the licence, and no address that was not decided', async () => {
+test('the other places: the data folder, the licence, the repository, and no address that was not decided', async () => {
   const o = tools();
   for (const place of ['data', 'licence', 'homepage', 'repository']) await openPlace(place, o);
-  assert.deepEqual(o.opened, ['path D:\\data', 'path D:\\app\\LICENSE.txt']);
+  assert.deepEqual(o.opened, ['path D:\\data', 'path D:\\app\\LICENSE.txt', 'web https://github.com/MatanSaban/ai-shift']);
 });
 
 test('a page cannot make main open anything else: only the names of the places count', async () => {

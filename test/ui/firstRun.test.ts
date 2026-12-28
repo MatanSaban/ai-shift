@@ -240,7 +240,8 @@ test('in the browser: the first-run card, one account, allowing, disconnecting, 
     await set.act('advanced').click();
     assert.deepEqual([await set.page.locator('#set-prompt').count(), await set.page.locator('.acc').count(), await set.act('acc-target').count()], [1, 3, 3]);
     assert.ok((await set.text('.about')).includes(say('about.independent')));
-    assert.deepEqual([await set.act('open-homepage').count(), await set.act('open-repository').count()], [0, 0], 'no address, no link');
+    assert.deepEqual([await set.act('open-homepage').count(), await set.act('open-repository').count()], [0, 1], 'a link only for an address that was decided');
+    assert.equal(await set.text('[data-act="about-source"]'), say('about.repository.hint'));
     await set.act('show-welcome').click();
     await set.act('welcome').waitFor();
     await set.page.context().close();

@@ -81,7 +81,7 @@ export function brandOf(channel: Channel): Brand {
     claudeProfile: test ? `${NAME.id}Test` : NAME.id,
     continuePlugin: `${packageName}-autocontinue`,
     homepageUrl: '',
-    repositoryUrl: '',
+    repositoryUrl: 'https://github.com/MatanSaban/ai-shift',
     updateUrl: '',
   };
 }

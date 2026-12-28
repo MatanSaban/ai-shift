@@ -33,6 +33,7 @@ export function About({ onWelcome }: { onWelcome(): void }) {
           ))}
         </ul>
       </Disclosure>
+      {BRAND.repositoryUrl ? <p class="about__text" data-act="about-source">{t('about.repository.hint')}</p> : null}
       <div class="about__actions">
         <Button size="sm" data-act="open-data" onClick={() => open('data')}>{t('about.folder')}</Button>
         <Button size="sm" data-act="open-licence" onClick={() => open('licence')}>{t('about.licence.open')}</Button>

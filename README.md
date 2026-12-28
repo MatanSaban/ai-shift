@@ -53,7 +53,8 @@ AI-Shift starts to get the usage numbers, connect to Anthropic and OpenAI as usu
 
 The last line of the settings is a credit that links to red-ghost.co.il. The link opens in your browser, and only when
 you click it; AI-Shift itself still contacts no server. The address of the link says that the click came from AI-Shift,
-and nothing about you or your PC.
+and nothing about you or your PC. The "Source code" button in About opens the repository of AI-Shift on GitHub in the
+same way: in your browser, and only when you click it.
 
 What it keeps is in `%LOCALAPPDATA%\AI-Shift`:
 
