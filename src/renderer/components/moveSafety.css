@@ -1,0 +1,6 @@
+/* what a move hands over (MoveConsent.tsx), the settings of one account (SeatSettings.tsx) */
+.consent__what { color: var(--text); }
+.movewhat { flex: 1 1 100%; margin-top: 2px; font-size: 11.5px; line-height: 1.45; color: var(--muted); }
+.toast .movewhat { margin-top: 6px; }
+.ownset { flex-direction: column; align-items: flex-start; gap: 6px; }
+.ownset__actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }

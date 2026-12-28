@@ -1,0 +1,20 @@
+/* ============================================================================================
+   THE FONT SWAP POINT. The interface font is defined here and nowhere else.
+
+   The interface uses one family ('Shift UI', through --font-ui) in exactly three weights: 400, 600
+   and 800. A build takes them from one of two files:
+
+     fonts/saviv.css    the Saviv typeface, the author's own design. This is what a release uses. Its
+                        three files belong in assets/fonts/ and are not part of this repository.
+     fonts/system.css   the Windows system font, when those files are not there.
+
+   Which one it is, is decided in one place: interfaceFont() in scripts/build-env.mjs. Vite puts the
+   file in for the name below, and the build says which font it uses.
+
+   The families after 'Shift UI' stay: Saviv has Hebrew and basic Latin only, and a character that it
+   lacks (an accent, another script, an arrow, an emoji in a conversation title) is taken from them,
+   one character at a time.
+   ============================================================================================ */
+@import 'interface-font';
+
+:root { --font-ui: 'Shift UI', 'Segoe UI', Arial, sans-serif; }

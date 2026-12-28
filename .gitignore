@@ -1,0 +1,23 @@
+# dependencies
+node_modules/
+
+# build output (dist = release, dist-dev = development, or any SHIFT_DIST folder named dist-*)
+/dist/
+/dist-*/
+
+# generated screenshots and smoke-run reports
+/shots/
+
+# local environment and logs
+.env
+.env.*
+*.log
+
+# editor / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+
+# files of the interface font: they go into the installer, not into the repository (assets/fonts/README.md)
+/assets/fonts/*.woff2

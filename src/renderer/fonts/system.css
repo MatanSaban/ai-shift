@@ -1,0 +1,5 @@
+/* The Windows system font: Hebrew and Latin, nothing is bundled. See ../fonts.css.
+   (800 is mapped to Bold on purpose: the system's heavier Black face has no Hebrew.) */
+@font-face { font-family: 'Shift UI'; font-weight: 400; font-style: normal; font-display: block; src: local('Segoe UI'), local('SegoeUI'); }
+@font-face { font-family: 'Shift UI'; font-weight: 600; font-style: normal; font-display: block; src: local('Segoe UI Semibold'), local('SegoeUI-Semibold'); }
+@font-face { font-family: 'Shift UI'; font-weight: 800; font-style: normal; font-display: block; src: local('Segoe UI Bold'), local('SegoeUI-Bold'); }
