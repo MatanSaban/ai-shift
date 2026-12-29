@@ -1,4 +1,4 @@
-// The credit at the bottom of the settings: main opens the one address of brand.ts and nothing a page could ask for,
+// The credit at the bottom of the settings: main opens the two addresses of brand.ts and nothing a page could ask for,
 // the line is there in both languages, and it brings nothing from outside. How it looks: scripts/shots.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,9 +7,10 @@ import { openPage, type PageNode } from './page.ts';
 import { creditAddress, openPlace, type PlaceTools } from '../../src/main/places.ts';
 import { buildScenario, FROZEN_NOW } from '../../src/mock/scenarios.ts';
 import { dictionaries, makeT } from '../../src/renderer/i18n.ts';
-import { CREDIT } from '../../src/shared/brand.ts';
+import { CREDIT, INSTAGRAM } from '../../src/shared/brand.ts';
 
 const ADDRESS = 'https://red-ghost.co.il/?ref=ai-shift&utm_source=ai-shift&utm_medium=app&utm_campaign=credit';
+const PERSON = 'https://www.instagram.com/matan_saban/';
 
 /** What main opened, as `path <what>` and `web <address>`. */
 function tools(): PlaceTools & { opened: string[] } {
@@ -23,10 +24,17 @@ function tools(): PlaceTools & { opened: string[] } {
   };
 }
 
-test('main opens exactly the address of the credit', async () => {
+test('main opens exactly the two addresses of the credit', async () => {
   const o = tools();
   await openPlace('credit', o);
-  assert.deepEqual(o.opened, [`web ${ADDRESS}`]);
+  await openPlace('instagram', o);
+  assert.deepEqual(o.opened, [`web ${ADDRESS}`, `web ${PERSON}`]);
+});
+
+test('there are these places and no other', () => {
+  const src = fs.readFileSync(new URL('../../src/main/places.ts', import.meta.url), 'utf8');
+  const [, list] = /const places: Record<Place, .*?> = \{\n(.*?)\n {2}\};/s.exec(src.replaceAll('\r', ''))!;
+  assert.deepEqual(list.split('\n').map((l) => /^ {4}(\w+): \(\) => /.exec(l)?.[1]), ['data', 'licence', 'homepage', 'repository', 'credit', 'instagram', 'release']);
 });
 
 test('the other places: the data folder, the licence, the repository, and no address that was not decided', async () => {
@@ -39,53 +47,70 @@ test('the other places: the data folder, the licence, the repository, and no add
 test('a page cannot make main open anything else: only the names of the places count', async () => {
   const o = tools();
   const asked: unknown[] = [
-    'https://example.com/', ADDRESS, `${ADDRESS}&x=1`, 'http://red-ghost.co.il/', 'file:///D:/x.exe', 'D:\\x.exe', 'javascript:alert(1)', 'codex://threads/new',
-    'Credit', 'credit ', 'credit https://example.com/', 'release https://example.com/', 'release/v9.9.9', '', 'constructor', 'toString', '__proto__', 'hasOwnProperty',
+    'https://example.com/', ADDRESS, `${ADDRESS}&x=1`, PERSON, `${PERSON}reels/`, 'https://www.instagram.com/', 'http://red-ghost.co.il/', 'file:///D:/x.exe', 'D:\\x.exe', 'javascript:alert(1)', 'codex://threads/new',
+    'Credit', 'credit ', 'Instagram', 'instagram/', 'credit https://example.com/', 'release https://example.com/', 'release/v9.9.9', '', 'constructor', 'toString', '__proto__', 'hasOwnProperty',
     ['credit'], { credit: 'https://example.com/' }, { toString: () => 'credit' }, { url: 'https://example.com/' }, 0, true, null, undefined,
   ];
   for (const what of asked) await openPlace(what, o);
   assert.deepEqual(o.opened, []);
 });
 
-test('the address is opened only as https on exactly the expected host', () => {
+test('the addresses are opened only as https on exactly the expected host', () => {
   assert.equal(creditAddress(), ADDRESS);
-  const { host } = CREDIT;
-  for (const url of [
+  assert.equal(creditAddress(INSTAGRAM), PERSON);
+  for (const { host } of [CREDIT, INSTAGRAM]) for (const url of [
     `http://${host}/`, `https://${host}:8443/`, `https://www.${host}/`, `https://${host}.example.com/`, `https://${host}@example.com/`, `https://example.com/?u=https://${host}/`,
     `https:\\\\example.com\\${host}`, `file://${host}/x`, `javascript:'https://${host}/'`, `//${host}/`, host, '',
   ]) assert.equal(creditAddress({ host, url }), null, url);
 });
 
-test('the sentence is there in both languages, with one place for the logo', () => {
+test('the sentence is there in both languages, with one place for the person and one for the logo', () => {
   const texts = dictionaries();
-  assert.equal(texts.he['credit.line'], 'נבנה ע"י {by} באהבה עבור הקהילה');
-  assert.equal(texts.en['credit.line'], 'Built by {by} with love for the community');
+  assert.equal(texts.he['credit.line'], 'נבנה ע"י {person} ו-{by} באהבה עבור הקהילה');
+  assert.equal(texts.en['credit.line'], 'Built by {person} and {by} with love for the community');
+  assert.deepEqual([texts.he['credit.person'], texts.he['credit.instagram']], ['מתן סבן', 'מתן סבן באינסטגרם']);
+  assert.deepEqual([texts.en['credit.person'], texts.en['credit.instagram']], ['Matan Saban', 'Matan Saban on Instagram']);
 });
 
-test('the settings end with the credit: one link with the whole sentence as its name; a click names the place and nothing else', async () => {
+test('the settings end with the credit: the sentence with its two links; a click names the place and nothing else', async () => {
   const calls: unknown[][] = [];
   Object.assign(globalThis, { shift: { open: async (...a: unknown[]) => void calls.push(a) } }); // the bridge of the preload
   const within = (n: PageNode): PageNode[] => [n, ...n.childNodes.flatMap(within)];
   for (const lang of ['he', 'en'] as const) {
     const p = await openPage('SettingsPanel', 'components/SettingsPanel.tsx', { phase: 'in', onClose() {}, onAdd() {}, onWelcome() {} });
     p.show(buildScenario('normal', FROZEN_NOW), lang);
-    const [link, ...more] = p.all('open-credit');
+    const [credit, ...more] = p.all('credit', 'class');
     assert.equal(more.length, 0);
-    assert.equal(p.all('settings', 'class')[0].childNodes.at(-1), link.parentNode, 'the last part of the settings');
-    assert.deepEqual([link.localName, link.getAttribute('role'), link.getAttribute('href')], ['button', 'link', null]);
-    assert.equal(link.getAttribute('aria-label'), makeT(lang)('credit.line', { by: 'Red Ghost' }));
+    assert.equal(p.all('settings', 'class')[0].childNodes.at(-1), credit, 'the last part of the settings');
 
-    // the words, the logo, the words, the heart
-    assert.deepEqual(link.childNodes.map((n) => n.localName), ['span', 'img', 'span', 'svg']);
-    assert.equal(p.text(link).trim(), makeT(lang)('credit.line', { by: '' }).replace(/\s+/g, ' '));
-    const [, img, , heart] = link.childNodes;
-    assert.equal(img.getAttribute('alt'), '', 'its name is in the name of the link');
-    assert.equal(heart.getAttribute('aria-hidden'), 'true');
-    assert.ok(!JSON.stringify(within(link).map((n) => n.attributes)).includes('http'), 'no address in what is shown');
+    // the order of the sentence: the words, the picture, the name, the words, the logo, the words, the heart
+    const t = makeT(lang);
+    const shown = within(credit).flatMap((n) => (n.nodeType === 3 ? String(n.data).replaceAll('\u2060', '').trim() : ['img', 'svg'].includes(n.localName) ? n.localName : []));
+    assert.deepEqual(shown, lang === 'he'
+      ? ['נבנה ע"י', 'img', 'מתן סבן', 'ו-', 'img', 'באהבה עבור הקהילה', 'svg']
+      : ['Built by', 'img', 'Matan Saban', 'and', 'img', 'with love for the community', 'svg']);
+    assert.equal(p.all('true', 'aria-hidden').filter((n) => within(credit).includes(n)).length, 1, 'the heart');
 
-    calls.length = 0;
-    p.click(link);
-    assert.deepEqual([calls, p.sent], [[['credit']], []]);
+    const links = within(credit).filter((n) => n.localName === 'button');
+    assert.deepEqual(links.map((n) => [n.getAttribute('data-act'), n.getAttribute('role'), n.getAttribute('href'), n.getAttribute('tabindex'), n.getAttribute('aria-label')]), [
+      ['open-instagram', 'link', null, null, t('credit.instagram')],
+      ['open-credit', 'link', null, null, 'Red Ghost'],
+    ]);
+    assert.ok(t('credit.instagram').includes(p.text(links[0])), 'what is read out holds what is seen');
+
+    // each link has its own picture, a file of the app (here: inside the bundle), and no address is in what is shown
+    const pictures = links.map((n) => within(n).filter((x) => x.localName === 'img'));
+    assert.deepEqual(pictures.map((all) => all.map((img) => [img.getAttribute('class'), img.getAttribute('alt'), /^data:image\/\w+/.exec(img.getAttribute('src') ?? '')?.[0]])), [
+      [['credit__picture', '', 'data:image/jpeg']],
+      [['credit__logo', '', 'data:image/png']],
+    ]);
+    assert.doesNotMatch(JSON.stringify(within(credit).map((n) => n.attributes)), /https?:|"\/\/|instagram\.com|red-ghost\.co/);
+
+    for (const [i, place] of ['instagram', 'credit'].entries()) {
+      calls.length = 0;
+      p.click(links[i]);
+      assert.deepEqual([calls, p.sent], [[[place]], []]);
+    }
   }
 });
 
@@ -95,6 +120,16 @@ test('the logo is a small picture of the app with nothing in it but the picture'
   const parts = new Set<string>();
   for (let at = 8; at < png.length; at += 12 + png.readUInt32BE(at)) parts.add(png.toString('latin1', at + 4, at + 8));
   assert.deepEqual([...parts], ['IHDR', 'PLTE', 'tRNS', 'IDAT', 'IEND'], 'no text, no date, no profile');
+});
+
+test('the picture of the person is small too, with nothing in it but the picture', () => {
+  const jpg = fs.readFileSync(new URL('../../assets/matan-saban.jpg', import.meta.url));
+  assert.ok(jpg.length < 5_000, String(jpg.length));
+  assert.equal(jpg.readUInt16BE(0), 0xffd8);
+  const parts = new Set<string>();
+  for (let at = 2; jpg[at + 1] !== 0xda; at += 2 + jpg.readUInt16BE(at + 2)) parts.add(jpg.toString('hex', at, at + 2));
+  // JFIF, tables, the frame (progressive); no other APPn and no comment, where a camera or a site writes about it
+  assert.deepEqual([...parts].sort(), ['ffc2', 'ffc4', 'ffdb', 'ffe0']);
 });
 
 test('main.ts hands what the page asks for to openPlace, and opens no address by itself', () => {

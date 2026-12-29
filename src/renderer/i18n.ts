@@ -506,8 +506,10 @@ const he = {
   'update.failed.still': 'הגרסה המותקנת ממשיכה לעבוד.',
   'update.by_hand': 'את ההתקנה הזו אי אפשר לעדכן מכאן.',
   'update.page': 'פתיחת דף ההורדה',
-  // the last line of the settings; in the place of {by}: the logo, and its name for a screen reader
-  'credit.line': 'נבנה ע"י {by} באהבה עבור הקהילה',
+  // the last line of the settings; in the place of {person}: the picture and the name, in the place of {by}: the logo
+  'credit.line': 'נבנה ע"י {person} ו-{by} באהבה עבור הקהילה',
+  'credit.person': 'מתן סבן',
+  'credit.instagram': 'מתן סבן באינסטגרם',
   // accounts: allowing moves, disconnecting, adding
   'target.switch': 'אפשר להעביר לכאן שיחות',
   'target.switch.off': 'כבוי עד שמפעילים אותו.',
@@ -1172,7 +1174,9 @@ const en: Record<Key, string> = {
   'update.by_hand': 'This installation cannot be updated from here.',
   'update.page': 'Open the download page',
   // the last line of the settings
-  'credit.line': 'Built by {by} with love for the community',
+  'credit.line': 'Built by {person} and {by} with love for the community',
+  'credit.person': 'Matan Saban',
+  'credit.instagram': 'Matan Saban on Instagram',
   // accounts: allowing moves, disconnecting, adding
   'target.switch': 'Conversations may be moved here',
   'target.switch.off': 'Off until you switch it on.',

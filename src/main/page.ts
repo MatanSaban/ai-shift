@@ -11,7 +11,7 @@ const SCHEME = 'app';
 const HOST = 'widget';
 export const PAGE_URL = `${SCHEME}://${HOST}/index.html`;
 
-const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
+const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg' };
 
 /** Called once, before Electron is ready. */
 export function claimPageAddress(): void {

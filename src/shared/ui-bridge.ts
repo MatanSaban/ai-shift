@@ -24,7 +24,7 @@ export interface HostInfo {
 }
 
 /** What the About part and the credit can open. Main knows the paths and addresses; the page only names the place. */
-export type Place = 'data' | 'licence' | 'homepage' | 'repository' | 'credit' | 'release';
+export type Place = 'data' | 'licence' | 'homepage' | 'repository' | 'credit' | 'instagram' | 'release';
 
 /** All that the page can ask of the updater (src/main/update/updater.ts): one of these words, and nothing with it. */
 export type UpdateVerb = 'get' | 'check' | 'install' | 'cancel' | 'later';

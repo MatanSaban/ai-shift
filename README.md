@@ -64,8 +64,9 @@ asked for, as with every download. AI-Shift sends no id and nothing about you, y
 see only the number of downloads that GitHub counts. With the switch in About off, none of this happens, except when you
 click "Check now".
 
-The last line of the settings is a credit that links to red-ghost.co.il. The link opens in your browser, and only when
-you click it. Its address says that the click came from AI-Shift, and nothing about you or your PC. The "Source code"
+The last line of the settings is a credit with two links: to instagram.com/matan_saban and to red-ghost.co.il. A link
+opens in your browser, and only when you click it. The address of the second one says that the click came from AI-Shift,
+and neither says anything about you or your PC. The picture in that line is a file of the app. The "Source code"
 button in About, and "What's new" at a new version, open the pages of AI-Shift on GitHub in the same way: in your
 browser, and only when you click them.
 

@@ -96,12 +96,17 @@ export const BRAND: Brand = brandOf(CHANNEL);
 /**
  * Who built the app: the credit at the very bottom of the settings, the same on both channels. The page asks main for
  * the place 'credit' and never sends an address; main opens this one, after a look at its host (src/main/places.ts).
- * The address says that a click came from AI-Shift, and nothing about the user or the PC.
+ * The address says that a click came from AI-Shift, and nothing about the user or the PC. `INSTAGRAM` is the person
+ * beside it, the place 'instagram'; that address says nothing at all.
  */
 export const CREDIT = {
   name: 'Red Ghost',
   host: 'red-ghost.co.il',
   url: 'https://red-ghost.co.il/?ref=ai-shift&utm_source=ai-shift&utm_medium=app&utm_campaign=credit',
+} as const;
+export const INSTAGRAM = {
+  host: 'www.instagram.com',
+  url: 'https://www.instagram.com/matan_saban/',
 } as const;
 
 /** The version of package.json; '0.0.0' where nothing was built (tests, the inspection CLI). */

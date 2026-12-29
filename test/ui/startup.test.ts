@@ -164,7 +164,7 @@ test('the address of the page answers for the files of the page and for nothing 
   const dist = tempDir('shift-page-');
   const dir = path.join(dist, 'renderer');
   fs.mkdirSync(path.join(dir, 'assets', 'deeper'), { recursive: true });
-  for (const f of ['index.html', 'other.html', 'assets/index-B1c.js', 'assets/index-D3e.css', 'assets/Font-F5.woff2', 'assets/logo-A1b.png', 'assets/deeper/x.js', '../main.cjs']) fs.writeFileSync(path.join(dir, f), f);
+  for (const f of ['index.html', 'other.html', 'assets/index-B1c.js', 'assets/index-D3e.css', 'assets/Font-F5.woff2', 'assets/logo-A1b.png', 'assets/picture-C2d.jpg', 'assets/deeper/x.js', '../main.cjs']) fs.writeFileSync(path.join(dir, f), f);
   servePage(dir);
   const get = async (url: string) => {
     const r = await protocol.answer({ url });
@@ -176,6 +176,7 @@ test('the address of the page answers for the files of the page and for nothing 
   assert.equal(await get(at('assets/index-D3e.css')), '200 text/css assets/index-D3e.css');
   assert.equal(await get(at('assets/Font-F5.woff2')), '200 application/octet-stream assets/Font-F5.woff2');
   assert.equal(await get(at('assets/logo-A1b.png')), '200 image/png assets/logo-A1b.png');
+  assert.equal(await get(at('assets/picture-C2d.jpg')), '200 image/jpeg assets/picture-C2d.jpg');
   const no = ['/', 'other.html', 'assets/', 'assets/deeper/x.js', 'assets/..', '../main.cjs', '..%2fmain.cjs', 'assets/..%5c..%5cmain.cjs', 'assets/.%2e/other.html', '/C:/Windows/win.ini', 'assets/index-B1c.js:stream'];
   for (const p of no) assert.equal(await get(at(p)), 'refused', p);
   assert.equal(await get(PAGE_URL.replace('widget', 'elsewhere')), 'refused');

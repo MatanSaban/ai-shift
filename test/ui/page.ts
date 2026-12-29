@@ -65,7 +65,7 @@ async function bundle(components: Record<string, string>): Promise<Bundle> {
   const lines = Object.entries({ ...components, AppCtx: 'ctx.ts', makeT: 'i18n.ts' }).map(([name, file]) => `export { ${name} } from './renderer/${file}';`);
   const out = await build({
     stdin: { contents: ["export { h, render } from 'preact';", "export { act } from 'preact/test-utils';", ...lines].join('\n'), resolveDir: SRC, loader: 'ts' },
-    bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic', jsxImportSource: 'preact', loader: { '.css': 'empty', '.png': 'dataurl' },
+    bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic', jsxImportSource: 'preact', loader: { '.css': 'empty', '.png': 'dataurl', '.jpg': 'dataurl' },
     define: { __SHIFT_DEV__: 'true', __SHIFT_CHANNEL__: '"test"', __SHIFT_VERSION__: '"0.0.0"' },
   });
   const make = (name: string): PageNode => new PageNode(name);
