@@ -284,3 +284,4 @@ without them the interface uses the Windows system font, and `npm run dist` asks
 `npm run dist -- --system-font` ([assets/fonts](assets/fonts/README.md)).
 
 The Red Ghost name and logo are trademarks of their owner and are not covered by the MIT licence of the code.
+The picture of the builder, `assets/matan-saban.jpg`, is not covered by it either: it stays his.

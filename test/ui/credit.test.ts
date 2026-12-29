@@ -122,14 +122,47 @@ test('the logo is a small picture of the app with nothing in it but the picture'
   assert.deepEqual([...parts], ['IHDR', 'PLTE', 'tRNS', 'IDAT', 'IEND'], 'no text, no date, no profile');
 });
 
+/** Walks a JPEG to its last byte, and throws at whatever a plain picture does not need. Returns where its parts begin. */
+function plainJpeg(jpg: Buffer): Array<{ kind: string; at: number }> {
+  const kindAt = (at: number): string => jpg.toString('hex', at, at + 2);
+  assert.equal(kindAt(0), 'ffd8');
+  // the JFIF header: 16 bytes, and the last two say that it brings no small picture
+  assert.deepEqual([kindAt(2), jpg.readUInt16BE(4), jpg.toString('latin1', 6, 11), jpg.readUInt16BE(18)], ['ffe0', 16, 'JFIF\0', 0]);
+  const parts: Array<{ kind: string; at: number }> = [];
+  let at = 20;
+  while (kindAt(at) !== 'ffd9') {
+    const kind = kindAt(at);
+    // tables, the frame (progressive), scans; no other APPn and no comment, where a camera or a site writes about it
+    assert.ok(['ffdb', 'ffc4', 'ffc2', 'ffda'].includes(kind), `${kind || 'the file ends'} at ${at}`);
+    parts.push({ kind, at });
+    at += 2 + jpg.readUInt16BE(at + 2);
+    // the data of a scan has no length: it ends at the first ff that is not written as ff00
+    if (kind === 'ffda') while (at < jpg.length && (jpg[at] !== 0xff || jpg[at + 1] === 0)) at++;
+  }
+  assert.equal(at + 2, jpg.length, 'nothing behind the end');
+  assert.equal(parts.filter((p) => p.kind === 'ffc2').length, 1, 'one frame');
+  return parts;
+}
+
 test('the picture of the person is small too, with nothing in it but the picture', () => {
   const jpg = fs.readFileSync(new URL('../../assets/matan-saban.jpg', import.meta.url));
   assert.ok(jpg.length < 5_000, String(jpg.length));
-  assert.equal(jpg.readUInt16BE(0), 0xffd8);
-  const parts = new Set<string>();
-  for (let at = 2; jpg[at + 1] !== 0xda; at += 2 + jpg.readUInt16BE(at + 2)) parts.add(jpg.toString('hex', at, at + 2));
-  // JFIF, tables, the frame (progressive); no other APPn and no comment, where a camera or a site writes about it
-  assert.deepEqual([...parts].sort(), ['ffc2', 'ffc4', 'ffdb', 'ffe0']);
+  const parts = plainJpeg(jpg);
+  const scans = parts.filter((p) => p.kind === 'ffda');
+  assert.ok(scans.length > 1, 'progressive: several scans');
+
+  // the walk sees what is put into a copy: before any part, so also between two scans, before the end and behind it
+  const put = (at: number, what: Buffer): Buffer => Buffer.concat([jpg.subarray(0, at), what, jpg.subarray(at)]);
+  const segment = (kind: number): Buffer => Buffer.concat([Buffer.from([0xff, kind, 0, 6]), Buffer.from('note')]);
+  const end = jpg.length - 2;
+  for (const at of [...parts.map((p) => p.at), end]) {
+    for (const kind of [0xe0, 0xe1, 0xe2, 0xed, 0xee, 0xef, 0xfe]) {
+      const name = `ff${kind.toString(16)} at ${at}`;
+      assert.throws(() => plainJpeg(put(at, segment(kind))), { message: name });
+    }
+  }
+  for (const more of [Buffer.from([0]), segment(0xfe), jpg]) assert.throws(() => plainJpeg(put(jpg.length, more)), /nothing behind the end/);
+  assert.throws(() => plainJpeg(jpg.subarray(0, end)), /the file ends/);
 });
 
 test('main.ts hands what the page asks for to openPlace, and opens no address by itself', () => {
