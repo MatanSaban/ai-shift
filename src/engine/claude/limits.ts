@@ -5,6 +5,7 @@
 //   "You've hit your monthly spend limit · raise it at claude.ai/... · your weekly limit resets 7am (Area/City)"
 //   "You've reached your Fable limit. Switch to another model, ..."   /  "You've reached your Fable 5 limit. Run /usage-credits ..."
 //   "Current week (all models): 30% used · resets Dec 9, 7:30am (Area/City)"
+//   "Current week (all models): 10% used · day 1 of 7 · resets Jan 4, 2027, 9pm (Area/City)"   (the year: when it is not this one)
 
 export type LimitKind = 'session' | 'weekly' | 'model' | 'spend' | 'other';
 
@@ -92,8 +93,8 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 
 const RESET_RE = new RegExp(
   String.raw`resets?\s+(?:on\s+|at\s+)?` +
-    String.raw`(?:(?<mon>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?<day>\d{1,2})(?:st|nd|rd|th)?,?\s*(?:at\s+)?)?` +
-    String.raw`(?<h>\d{1,2})(?::(?<mi>\d{2}))?\s*(?<ap>am|pm)?` +
+    String.raw`(?:(?<mon>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?<day>\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(?<year>20\d{2})(?!\d))?,?\s*(?:at\s+)?)?` +
+    String.raw`(?<h>\d{1,2})(?!\d)(?::(?<mi>\d{2}))?\s*(?<ap>am|pm)?` + // (?!\d): the first digits of a year are no hour
     String.raw`(?:\s*\((?<tz>[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)*)\))?`,
   'i',
 );
@@ -131,7 +132,8 @@ export function parseResetTime(text: string | null | undefined, ref: number, def
     const mo = MONTHS.indexOf(g.mon.slice(0, 3).toLowerCase()) + 1;
     const d = Number(g.day);
     if (mo < 1 || d < 1 || d > 31) return null;
-    // the year that puts the date nearest to (and normally after) ref
+    if (g.year) return zonedTimeToEpoch(Number(g.year), mo, d, h, mi, tz);
+    // no year in the text: the one that puts the date nearest to (and normally after) ref
     let best: number | null = null;
     for (const y of [now.y - 1, now.y, now.y + 1]) {
       const t = zonedTimeToEpoch(y, mo, d, h, mi, tz);

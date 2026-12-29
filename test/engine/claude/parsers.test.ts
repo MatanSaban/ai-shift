@@ -9,6 +9,7 @@ import { parseUsageText, parseUsageJson, CliUsagePoller, USAGE_ARGS } from '../.
 import { findQuotaInfo, readTailLines, encodeProjectDir, TranscriptLocator } from '../../../src/engine/claude/transcript.ts';
 import { cleanClaudeEnv } from '../../../src/engine/claude/probe.ts';
 import type { ProbeRunner } from '../../../src/engine/claude/probe.ts';
+import { isPlanRequest, OLD_CLI } from './fixture.ts';
 import { tempDir } from '../core/tmp.ts';
 
 const T0 = Date.parse('2026-11-19T10:00:00Z');
@@ -96,6 +97,16 @@ test('cli /usage text: windows, kinds, reset times; recommendation lines ignored
   assert.equal(d[1].resetsAt, ref + 2 * 3600_000);
 });
 
+test('cli /usage text: the lines as they are when the week ends in the next year', () => {
+  const ref = Date.parse('2026-12-29T11:00:00Z');
+  const text = `You are currently using your subscription to power your Claude Code usage
+
+Current week (all models): 10% used · day 1 of 7 · resets Jan 4, 2027, 9pm (Asia/Jerusalem)
+Current week (Fable): 17% used · resets Jan 4, 2027, 9pm (Asia/Jerusalem)`;
+  const at = Date.parse('2027-01-04T19:00:00Z');
+  assert.deepEqual(parseUsageText(text, ref).map((x) => [x.id, x.usedPercent, x.resetsAt]), [['seven_day', 10, at], ['seven_day_fable', 17, at]]);
+});
+
 test('cli /usage json: local command accepted, a model turn trips the breaker', () => {
   const ok = parseUsageJson(JSON.stringify({ type: 'result', num_turns: 0, total_cost_usd: 0, local_command: 'usage', result: USAGE_TEXT }), Date.now());
   assert.equal(ok.ok, true);
@@ -113,7 +124,7 @@ test('CliUsagePoller: interval and on-demand limits, seat env, breaker persists 
   let now = 1_000_000;
   const calls: Array<Record<string, string>> = [];
   let reply = JSON.stringify({ num_turns: 0, total_cost_usd: 0, local_command: 'usage', result: USAGE_TEXT });
-  const probe: ProbeRunner = async (_f, _a, o) => { calls.push(o.env); return { code: 0, stdout: reply, stderr: '', timedOut: false }; };
+  const probe: ProbeRunner = async (_f, args, o) => { if (isPlanRequest(args)) return OLD_CLI; calls.push(o.env); return { code: 0, stdout: reply, stderr: '', timedOut: false }; };
   let updates = 0;
   const mk = () => new CliUsagePoller({ enabled: true, dataDir, env: { PATH: 'x', CLAUDE_CODE_OAUTH_TOKEN: 'secret', CLAUDE_CONFIG_DIR: 'C:\\other' }, probe, now: () => now, log: () => {}, resolveCli: () => ({ path: 'claude.exe', version: '2.0.0' }), onUpdate: () => updates++, intervalMs: 60_000 });
   const p = mk();
@@ -159,7 +170,8 @@ test('CliUsagePoller: a run that did not happen leaves the numbers as they are, 
   let calls = 0;
   let may = true;
   let starts = true;
-  const probe: ProbeRunner = async () => {
+  const probe: ProbeRunner = async (_f, args) => {
+    if (isPlanRequest(args)) return OLD_CLI;
     calls++;
     return starts ? { code: 0, stdout: JSON.stringify({ num_turns: 0, local_command: 'usage', result: USAGE_TEXT }), stderr: '', timedOut: false } : { code: null, stdout: '', stderr: 'spawn EBUSY', timedOut: false, notRun: true };
   };

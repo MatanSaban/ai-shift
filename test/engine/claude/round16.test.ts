@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ProviderContext, UsageWindow } from '../../../src/shared/contract.ts';
 import { createClaudeProvider } from '../../../src/engine/claude/index.ts';
-import { LIMIT_SUPERSEDE_MARGIN_MS, USAGE_TIMEOUT_MS, limitReexhausted, limitSuperseded, parseUsageJson, usageTextCheck, usageTextClean } from '../../../src/engine/claude/cliUsage.ts';
+import { CLI_NUMBERS_MAX_AGE_MS, LIMIT_SUPERSEDE_MARGIN_MS, USAGE_TIMEOUT_MS, limitReexhausted, limitSuperseded, parseUsageJson, usageTextCheck, usageTextClean } from '../../../src/engine/claude/cliUsage.ts';
 import { createRecordingLauncher } from '../../../src/engine/launchers.ts';
 import { buildClaudeFixture, signInSeat, ACC_A, ORG_A, TASK_STOPPED } from './fixture.ts';
 import { seatDirFor } from '../../../src/engine/claude/seats.ts';
@@ -21,9 +21,16 @@ const spend = w('spend', 100, { kind: 'other', windowMinutes: null });
 const at = NOW - 10 * MIN;
 const fresh = (windows: UsageWindow[], dataAt = NOW, startedAt: number | null = NOW - MIN, complete = true) => ({ windows, dataAt, startedAt, complete });
 
-test('the margin is the /usage run timeout (a run that started before the stop cannot qualify)', () => {
-  assert.equal(LIMIT_SUPERSEDE_MARGIN_MS, USAGE_TIMEOUT_MS);
+test('the margin is about the age of the numbers, not about the length of a run: a run may take longer, its start decides then', () => {
   assert.equal(LIMIT_SUPERSEDE_MARGIN_MS, 120_000);
+  assert.equal(USAGE_TIMEOUT_MS, 300_000);
+  assert.ok(LIMIT_SUPERSEDE_MARGIN_MS > CLI_NUMBERS_MAX_AGE_MS);
+  const free = [w('five_hour', 95, { kind: 'session' })];
+  const longRun = (startedAfter: number) => limitSuperseded(five, at, fresh(free, at + startedAfter + USAGE_TIMEOUT_MS, at + startedAfter), NOW);
+  assert.equal(longRun(-1), false, 'it began before the stop');
+  assert.equal(longRun(1), false, 'it began after the stop, with numbers that can be from before it');
+  assert.equal(longRun(CLI_NUMBERS_MAX_AGE_MS), false);
+  assert.equal(longRun(CLI_NUMBERS_MAX_AGE_MS + 1), true);
 });
 
 test('limitSuperseded: timing (margin, run start), absent / present windows, unknown and spend limits', () => {

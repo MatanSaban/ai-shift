@@ -1,4 +1,4 @@
-// Read-only probes of official binaries (`--version`, `auth status`, `-p /usage`, `reg query`).
+// Read-only probes of official binaries (`--version`, `auth status`, the usage numbers, `reg query`).
 // These do not act on anything, so they do not go through the Launcher seam (which is for
 // everything that starts or changes something the user sees). Tests inject a fake runner.
 import { execFile } from 'node:child_process';
@@ -32,14 +32,15 @@ export interface ProbeResult {
 export type ProbeRunner = (
   file: string,
   args: string[],
-  opts: { env: Record<string, string>; cwd?: string; timeoutMs: number; signal?: AbortSignal },
+  /** `input` = everything the program gets on its standard input, which is closed behind it */
+  opts: { env: Record<string, string>; cwd?: string; timeoutMs: number; signal?: AbortSignal; input?: string },
 ) => Promise<ProbeResult>;
 
 /** The program runs when this returns (the promise is its end); `signal` ends it. */
 export const execProbe: ProbeRunner = (file, args, opts) =>
   new Promise((resolve) => {
     try {
-      execFile(
+      const child = execFile(
         file,
         args,
         { env: opts.env, cwd: opts.cwd, timeout: opts.timeoutMs, signal: opts.signal, windowsHide: true, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' },
@@ -54,6 +55,9 @@ export const execProbe: ProbeRunner = (file, args, opts) =>
           });
         },
       );
+      if (opts.input === undefined) return;
+      child.stdin?.on('error', () => {}); // a program that ends without reading it: its answer says what happened
+      child.stdin?.end(opts.input);
     } catch (err) {
       // some refusals of Windows come at once, like the one of a file that is being written
       resolve({ code: null, stdout: '', stderr: errText(err), timedOut: false, notRun: true });

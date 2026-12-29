@@ -177,11 +177,12 @@ test('every run of Claude Code in the background says itself how long conversati
   await p.start();
   await p.ready();
   const runs = () => new Set(fx.probeCalls.filter((c) => path.basename(c.file) === 'claude.exe').map((c) => c.args.join(' ')));
-  for (let i = 0; i < 300 && runs().size < 3; i++) await new Promise((r) => setTimeout(r, 10));
+  for (let i = 0; i < 300 && runs().size < 4; i++) await new Promise((r) => setTimeout(r, 10));
   const keep = '--settings {"cleanupPeriodDays":36500}';
   assert.deepEqual([...runs()].sort(), [
     `${keep} auth status --json`, // in front of the command: behind it, Claude Code calls it an unknown option
     `--version ${keep}`,
+    `-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --safe-mode --strict-mcp-config ${keep}`,
     `-p /usage --output-format json --no-session-persistence --safe-mode --strict-mcp-config ${keep}`,
   ].sort());
 });

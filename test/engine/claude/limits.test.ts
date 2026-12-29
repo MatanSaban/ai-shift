@@ -34,6 +34,33 @@ test('parseResetTime: "Mon D, Hpm (Zone)" forms relative to the message time', (
   assert.equal(parseResetTime('resets Jan 2, 9am (Asia/Jerusalem)', Date.parse('2026-12-30T10:00:00Z')), Date.parse('2027-01-02T07:00:00Z'));
 });
 
+test('parseResetTime: a year in the text counts, whatever the reference is, and is never taken for the hour', () => {
+  const ref = Date.parse('2026-12-29T11:00:00Z');
+  const at = Date.parse('2027-01-04T19:00:00Z');
+  // the lines as Claude Code 2.1.357 printed them
+  assert.equal(parseResetTime('Current week (all models): 10% used · day 1 of 7 · resets Jan 4, 2027, 9pm (Asia/Jerusalem)', ref), at);
+  assert.equal(parseResetTime('Current week (Fable): 17% used · resets Jan 4, 2027, 9pm (Asia/Jerusalem)', ref), at);
+  for (const form of ['Jan 4, 2027 at 9pm', 'Jan 4 2027, 9pm', 'Jan 4 2027 9pm', 'January 4th, 2027, 9:00 PM', 'Jan. 4, 2027, 21:00', 'on Jan 4, 2027, 9pm']) {
+    assert.equal(parseResetTime(`resets ${form} (Asia/Jerusalem)`, ref), at, form);
+  }
+  assert.equal(parseResetTime('resets Jan 4 2027, 9:30pm (Asia/Jerusalem)', ref), at + 30 * 60_000);
+  assert.equal(parseResetTime('resets Jan 4, 2027, 9pm', ref, 'UTC'), Date.parse('2027-01-04T21:00:00Z'), 'without a zone: the one of the PC');
+  // midnight and noon
+  assert.equal(parseResetTime('resets Jan 1, 2027, 12am (Asia/Jerusalem)', ref), Date.parse('2026-12-31T22:00:00Z'));
+  assert.equal(parseResetTime('resets Jan 1, 2027, 12pm (Asia/Jerusalem)', ref), Date.parse('2027-01-01T10:00:00Z'));
+  // the printed year wins over what would be near
+  assert.equal(parseResetTime('resets Jan 4, 2028, 9pm (Asia/Jerusalem)', ref), Date.parse('2028-01-04T19:00:00Z'));
+  assert.equal(parseResetTime('resets Jan 4, 2026, 9pm (Asia/Jerusalem)', ref), Date.parse('2026-01-04T19:00:00Z'));
+  // across the year without a printed one: as before
+  assert.equal(parseResetTime('resets Jan 4, 9pm (Asia/Jerusalem)', ref), at);
+  assert.equal(parseResetTime('resets Jan 4 at 9pm (Asia/Jerusalem)', ref), at);
+  assert.equal(parseResetTime('resets Dec 31, 11pm (Asia/Jerusalem)', Date.parse('2027-01-01T10:00:00Z')), Date.parse('2026-12-31T21:00:00Z'), 'a day ago, not in a year');
+  // a date without a time, and digits that are none
+  for (const text of ['resets Jan 4, 2027', 'resets Jan 4, 2027 (Asia/Jerusalem)', 'resets Jan 4 2027', 'resets 2027', 'resets Jan 4, 2027, 13pm', 'resets Jan 4, 2027, 25:00', 'resets Jan 40, 2027, 9pm', 'resets Jan 4, 20279pm', 'resets ,, 9']) {
+    assert.equal(parseResetTime(text, ref), null, text);
+  }
+});
+
 test('parseResetTime: time-only forms are the next occurrence', () => {
   const ref = Date.parse('2026-10-05T09:00:00Z'); // 12:00 in the zone: today's 7am has passed
   assert.equal(parseResetTime('· your weekly limit resets 7am (Asia/Jerusalem)', ref), Date.parse('2026-10-06T04:00:00Z'));

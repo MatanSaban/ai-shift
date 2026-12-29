@@ -1,37 +1,47 @@
-// `cli_usage` source: the plan usage printed by the official CLI's local `/usage` command.
+// `cli_usage` source: the plan usage, read from the official CLI: with a short request (planUsage.ts), and where that
+// gives nothing, from what its local `/usage` command prints.
 //
-// Format:
+// Format of `/usage`:
 //   claude -p "/usage" --output-format json --no-session-persistence --safe-mode --strict-mcp-config
 //          --settings <KEEP_CONVERSATIONS in probe.ts: the run is long enough to delete old conversations>
 // runs as a LOCAL command (result JSON has local_command:"usage", num_turns:0, total_cost_usd:0,
 // no model request) and its `result` text holds lines such as
 //   Current week (all models): 30% used · resets Dec 9, 8am (Area/City)
 //   Current week (Fable): 20% used · resets Dec 9, 8am (Area/City)
-// It takes 30-60 s (it also analyses local transcripts), so it is polled rarely and one at a time.
+// It also analyses the local transcripts of the last seven days: 10-60 s, and minutes on a busy PC with many of
+// them. So it is polled rarely and one at a time, and a seat where it took too long is left alone for a while.
 // Safety: if a run ever comes back as a model turn (num_turns > 0, cost > 0, no local_command),
 // the source switches itself off for that CLI version (persisted) so it can never spend usage.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { UsageWindow } from '../../shared/contract.ts';
 import { parseResetTime, localTimeZone } from './limits.ts';
-import { cleanClaudeEnv, KEEP_CONVERSATIONS, TRY_AGAIN_MS, type ProbeRunner } from './probe.ts';
+import { cliKey, parsePlanAnswer, PLAN_ARGS, PLAN_INPUT, PLAN_TIMEOUT_MS, PlanSupport, slug } from './planUsage.ts';
+import { cleanClaudeEnv, KEEP_CONVERSATIONS, TRY_AGAIN_MS, type ProbeResult, type ProbeRunner } from './probe.ts';
 import { readJson, writeJsonAtomic, ensureDir, errText } from '../util.ts';
 
 export const USAGE_ARGS = ['-p', '/usage', '--output-format', 'json', '--no-session-persistence', '--safe-mode', '--strict-mcp-config', ...KEEP_CONVERSATIONS];
-/** Default bound of one `/usage` run (it normally takes 30-60 s). */
-export const USAGE_TIMEOUT_MS = 120_000;
+/** Default bound of one `/usage` run. One that was cut off gives nothing, and the next one begins from zero: so it gets the time it can need. */
+export const USAGE_TIMEOUT_MS = 300_000;
 /**
- * A `/usage` reading lifts a limit stop only when it finished at least this long after the stop.
- * = the run's own timeout: a run that started BEFORE the stop ends at most USAGE_TIMEOUT_MS after its start,
- * so a reading that ended later than stop + margin was started after the stop (the poller runs one seat at a
- * time, the default interval is 10 min, so the next reading after a stop normally arrives 2-11 min later).
- * The reading's own start (`dataStartedAt`) must be after the stop too, when it is known.
+ * `/usage` is not run again on a seat this long after the START of a check in which it took too long: the 1st, the 2nd in a
+ * row, every further one. With a check every 10 min it is left out once, three times, five times: a PC on which it
+ * does not end in 5 min needs the rest, and three seats that all take too long (15 min) do not follow on each other
+ * without a pause. The refresh button runs it all the same.
  */
-export const LIMIT_SUPERSEDE_MARGIN_MS = USAGE_TIMEOUT_MS;
-
-function slug(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'x';
-}
+export const USAGE_BACKOFF_MS = [20 * 60_000, 40 * 60_000, 60 * 60_000];
+/** So many checks in a row are left without numbers because Claude Code has only old ones; then `/usage` is asked again (half an hour: the numbers shown are marked as old by then). */
+export const NOT_CURRENT_HOLDS = 3;
+/** Claude Code does not ask the server again while its last numbers are younger than this, it gives those (seen with 2.1.357). */
+export const CLI_NUMBERS_MAX_AGE_MS = 60_000;
+/**
+ * A reading lifts a limit stop only when it finished at least this long after the stop. This is about the numbers,
+ * not about the length of a run: they can be up to a minute older than the run (CLI_NUMBERS_MAX_AGE_MS), and the
+ * server has to have counted what led to the stop. A run can take longer than this, so it alone does not say that
+ * the run began after the stop: `limitSuperseded` asks the reading's own start (`dataStartedAt`), which every live
+ * reading has.
+ */
+export const LIMIT_SUPERSEDE_MARGIN_MS = 120_000;
 
 const LINE_RE =
   /^\s*(?:current\s+)?(session|5[- ]?hour|week|weekly|day|daily|month|monthly)\b\s*(?:\(([^)]*)\))?\s*[:·-]\s*(\d+(?:\.\d+)?)\s*%\s*(used|left|remaining)?(.*)$/i;
@@ -54,7 +64,7 @@ export function usageTextClean(text: string): boolean {
 }
 
 /** Why a reading is not clean: a reason code and the matched keyword only (never the line). */
-export interface UncleanReason { reason: 'window_without_percent' | 'limit_word'; keyword: string }
+export interface UncleanReason { reason: 'window_without_percent' | 'limit_word' | 'unknown_limit'; keyword: string }
 
 /** usageTextClean with its reason; null = clean. */
 export function usageTextCheck(text: string): UncleanReason | null {
@@ -153,11 +163,17 @@ export interface CliUsageState {
   error: string | null;
   /** loaded from the persisted snapshot at start, not read live yet (shown as stale) */
   restored: boolean;
+  /** `/usage` runs in a row that took too long, and until when it is not run again because of that */
+  tooLong?: number;
+  notBefore?: number;
+  /** the Claude Code (cliKey) that has given current numbers of this seat directly, and the checks in a row since then in which it had only old ones */
+  direct?: string;
+  held?: number;
 }
 
 export interface CliUsageOptions {
   enabled: boolean;
-  /** false = never run `/usage`, only show the persisted snapshot (cli.ts snapshot --no-live) */
+  /** false = never run the CLI, only show the persisted snapshot (cli.ts snapshot --no-live) */
   live?: boolean;
   dataDir: string;
   env: Record<string, string | undefined>;
@@ -193,8 +209,11 @@ export class CliUsagePoller {
   breakerFile: string;
   snapshotFile: string;
   stopped = false;
-  /** seat whose `/usage` run is in flight (a seat never has two overlapping runs) */
+  /** seat whose run is in flight (a seat never has two overlapping runs) */
   current: string | null = null;
+  /** seats whose next run the user asked for */
+  asked = new Set<string>();
+  plan: PlanSupport;
 
   constructor(opts: CliUsageOptions) {
     this.opts = opts;
@@ -202,10 +221,11 @@ export class CliUsagePoller {
     this.onDemandMinMs = Math.max(60_000, opts.onDemandMinMs ?? 60_000);
     this.breakerFile = path.join(opts.dataDir, 'claude-cli-usage.json');
     this.snapshotFile = path.join(opts.dataDir, 'claude-cli-usage-state.json');
+    this.plan = new PlanSupport(opts.dataDir, opts.now, opts.log);
     if (opts.enabled) this.restore();
   }
 
-  /** Last persisted numbers per seat, so the bar is not empty during the first ~31 s run. */
+  /** Last persisted numbers per seat, so the bar is not empty during the first run. */
   restore(): void {
     const f = readJson<Partial<SnapshotFile>>(this.snapshotFile, {});
     if (!f.seats || typeof f.seats !== 'object') return;
@@ -221,6 +241,7 @@ export class CliUsagePoller {
   /** Drop everything known about a seat (e.g. before a new sign-in). */
   forget(key: string): void {
     this.state.delete(key);
+    this.asked.delete(key);
     this.queue = this.queue.filter((k) => k !== key);
     this.persist();
   }
@@ -264,13 +285,15 @@ export class CliUsagePoller {
     for (const s of this.seats) {
       if (key && s.key !== key) continue;
       const st = this.state.get(s.key);
-      if (!st || st.lastRunAt === null || now - st.lastRunAt >= this.onDemandMinMs) this.enqueue(s.key);
+      if (!st || st.lastRunAt === null || now - st.lastRunAt >= this.onDemandMinMs) this.enqueue(s.key, true);
     }
   }
 
-  enqueue(key: string): void {
+  enqueue(key: string, asked = false): void {
     if (this.stopped || this.opts.live === false || this.disabledReason()) return;
-    if (this.current === key || this.queue.includes(key)) return; // never two runs for the same seat
+    if (this.current === key) return; // never two runs for the same seat
+    if (asked) this.asked.add(key);
+    if (this.queue.includes(key)) return;
     this.queue.push(key);
     void this.drain();
   }
@@ -291,7 +314,9 @@ export class CliUsagePoller {
     }
   }
 
+  /** One reading of a seat: the short request, and `/usage` when that gives nothing (at most two programs, one after the other). */
   async runOne(seat: CliUsageSeat): Promise<void> {
+    const asked = this.asked.delete(seat.key);
     const cli = this.opts.resolveCli();
     if (!cli || this.disabledReason()) return;
     const started = this.opts.now();
@@ -299,23 +324,65 @@ export class CliUsagePoller {
     prev.lastRunAt = started;
     this.state.set(seat.key, prev);
     const cwd = path.join(this.opts.dataDir, 'probe-cwd');
+    // asked before each of the two: the seat can be gone since the first one
+    const run = async (args: string[], timeoutMs: number, input?: string): Promise<ProbeResult | null> => {
+      const may = this.seats.some((s) => s.key === seat.key) && this.opts.prepare?.(seat.key) !== false;
+      return may ? this.opts.probe(cli.path, args, { env: cleanClaudeEnv(this.opts.env, seat.configDir), cwd, timeoutMs, ...(input === undefined ? {} : { input }) }) : null;
+    };
+    const nothingRan = (): void => {
+      // nothing is known then: the last numbers stay, and the seat is due again soon
+      prev.error ??= 'not_run';
+      prev.lastRunAt = started - this.intervalMs + TRY_AGAIN_MS;
+      this.opts.onUpdate();
+    };
     try {
       ensureDir(cwd);
-      const may = this.opts.prepare?.(seat.key) !== false;
-      const r = may ? await this.opts.probe(cli.path, USAGE_ARGS, {
-        env: cleanClaudeEnv(this.opts.env, seat.configDir),
-        cwd,
-        timeoutMs: this.opts.timeoutMs ?? USAGE_TIMEOUT_MS,
-      }) : null;
-      if (this.stopped) return; // the run was ended with the app
-      if (!r || r.notRun) {
-        // nothing ran, so nothing is known: the last numbers stay, and the seat is due again soon
-        prev.error ??= 'not_run';
-        prev.lastRunAt = started - this.intervalMs + TRY_AGAIN_MS;
-        this.opts.onUpdate();
-        return;
+      let r: ProbeResult | null = null;
+      let parsed: UsageRunParse | null = null;
+      if (this.plan.worthAsking(cli)) {
+        r = await run(PLAN_ARGS, PLAN_TIMEOUT_MS, PLAN_INPUT);
+        if (this.stopped) return; // the run was ended with the app
+        if (!r || r.notRun) return nothingRan();
+        const answer = parsePlanAnswer(r.stdout);
+        if (answer.ok && r.code === 0) {
+          parsed = answer;
+          this.plan.answered(cli);
+          prev.direct = cliKey(cli);
+          prev.held = 0;
+        } else {
+          const reason = r.timedOut ? 'timeout' : r.code !== 0 && (answer.ok || answer.reason === 'no_answer') ? `exit ${r.code}` : answer.reason ?? 'shape';
+          this.opts.log('info', 'cli_usage: no plan limits from the short request', { seat: seat.key, reason });
+          this.plan.missed(cli, reason);
+          // `/usage` would print the same old numbers as if they were new (after its long work); that this
+          // Claude Code marks them on this seat is known only when it has given current ones before. Not for ever: the
+          // server can also have stopped sending what marks them, and then `/usage` is all there is
+          if (reason === 'not_current' && prev.direct === cliKey(cli) && !asked) {
+            prev.held = (prev.held ?? 0) + 1;
+            if (prev.held >= NOT_CURRENT_HOLDS) prev.direct = undefined;
+            prev.error = 'not_current';
+            this.opts.onUpdate();
+            return;
+          }
+        }
       }
-      const parsed = parseUsageJson(r.stdout, this.opts.now());
+      if (!parsed) {
+        if (!asked && this.opts.now() < (prev.notBefore ?? 0)) {
+          prev.error ??= 'timeout';
+          this.opts.onUpdate();
+          return;
+        }
+        const timeoutMs = this.opts.timeoutMs ?? USAGE_TIMEOUT_MS;
+        r = await run(USAGE_ARGS, timeoutMs);
+        if (this.stopped) return;
+        if (!r || r.notRun) return nothingRan();
+        parsed = parseUsageJson(r.stdout, this.opts.now());
+        prev.tooLong = r.timedOut ? (prev.tooLong ?? 0) + 1 : 0;
+        if (prev.tooLong) {
+          const wait = USAGE_BACKOFF_MS[Math.min(prev.tooLong, USAGE_BACKOFF_MS.length) - 1];
+          prev.notBefore = started + wait;
+          this.opts.log('warn', 'cli_usage: `/usage` took too long and is left out on this seat for a while', { seat: seat.key, inARow: prev.tooLong, limitSec: timeoutMs / 1000, againAfterMin: Math.round((prev.notBefore - this.opts.now()) / 60_000) });
+        }
+      }
       if (parsed.forwarded) {
         writeJsonAtomic(this.breakerFile, { disabled: { version: cli.version, reason: parsed.reason ?? 'forwarded', at: this.opts.now() } });
         this.opts.log('warn', 'cli_usage switched off: /usage was not handled locally', { version: cli.version, reason: parsed.reason });
@@ -342,7 +409,7 @@ export class CliUsagePoller {
         prev.restored = false;
         this.persist();
       } else {
-        prev.error = r.timedOut ? 'timeout' : parsed.reason ?? `exit ${r.code}`;
+        prev.error = r?.timedOut ? 'timeout' : parsed.reason ?? `exit ${r?.code}`;
         this.opts.log('warn', 'cli_usage run failed', { seat: seat.key, error: prev.error });
       }
     } catch (err) {
@@ -363,24 +430,25 @@ export function resetCliUsageBreaker(dataDir: string): void {
   try { fs.unlinkSync(path.join(dataDir, 'claude-cli-usage.json')); } catch { /* none */ }
 }
 
-/** A fresh verified `/usage` reading (not restored, not stale) as `buildUsage` hands it to `limitSuperseded`. */
+/** A fresh verified reading (not restored, not stale) as `buildUsage` hands it to `limitSuperseded`. */
 export interface FreshUsage { windows: UsageWindow[]; dataAt: number; startedAt: number | null; /** usageTextClean */ complete: boolean }
 
 /**
  * Does this fresh reading lift the limit stop of `limitAt` whose overlay window is `lw` (the window
  * `limitWindow` builds: `five_hour`, `seven_day`, `seven_day_<model>`, `spend` or the unknown `limit`)?
- * - the reading ended at least LIMIT_SUPERSEDE_MARGIN_MS after the stop, and (when known) started after it;
+ * - the reading ended at least LIMIT_SUPERSEDE_MARGIN_MS after the stop, and (when its start is known) even the oldest
+ *   numbers it can hold are from after it;
  * - the reading has live windows at all (an empty one proves nothing);
  * - known window: absent from the reading (e.g. no five-hour window right after a renewal) while no other
  *   window of the same kind is full and the reading is clean, or present, not exhausted and below
  *   100 % (a null percent does not count);
  * - unknown type (`limit`): only a clean reading in which NO live window is exhausted or at 100 %;
- * - `spend` (extra-usage / spend cap): never, `/usage` does not report it.
+ * - `spend` (extra-usage / spend cap): never, a reading does not hold it.
  * A reading that still shows the window exhausted keeps the overlay (unchanged behaviour).
  */
 export function limitSuperseded(lw: UsageWindow, limitAt: number, fresh: FreshUsage, now: number): boolean {
   if (fresh.dataAt - limitAt < LIMIT_SUPERSEDE_MARGIN_MS) return false;
-  if (fresh.startedAt !== null && fresh.startedAt <= limitAt) return false;
+  if (fresh.startedAt !== null && fresh.startedAt - CLI_NUMBERS_MAX_AGE_MS <= limitAt) return false;
   if (lw.id === 'spend') return false;
   const live = fresh.windows.filter((w) => w.resetsAt === null || w.resetsAt > now);
   if (!live.length) return false;

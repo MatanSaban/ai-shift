@@ -3,7 +3,7 @@
 // transcript, bundled CLIs and a fake probe runner. Every id, title and path here is invented.
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ProbeRunner } from '../../../src/engine/claude/probe.ts';
+import type { ProbeResult, ProbeRunner } from '../../../src/engine/claude/probe.ts';
 import { VENDORS, type ProgramTrust } from '../../../src/engine/trust.ts';
 import { isInside } from '../../../src/engine/util.ts';
 
@@ -31,7 +31,20 @@ export interface ClaudeFixture {
   /** stands for the publisher check: every program inside the fixture is the vendor's, nothing outside it */
   trust: ProgramTrust;
   probeCalls: Array<{ file: string; args: string[]; configDir: string | null }>;
-  usageOverride: { week?: number; text?: string }; // text = the whole /usage result text
+  /** text = the whole /usage result text; plan = the `rate_limits` a newer Claude Code gives directly (without it: an older one, that knows only /usage) */
+  usageOverride: { week?: number; text?: string; plan?: Record<string, unknown> };
+}
+
+/** Is this the short request for the limits of the plan (planUsage.ts)? */
+export const isPlanRequest = (args: string[]): boolean => args.includes('--input-format');
+
+/** What Claude Code 2.1.357 says to a request that it does not know. */
+export const OLD_CLI: ProbeResult = { code: 0, stdout: '{"type":"control_response","response":{"subtype":"error","request_id":"usage","error":"Unsupported control request subtype: get_usage","error_code":"unsupported_request"}}\n', stderr: '', timedOut: false };
+
+/** Its answer to the short request, in the form of 2.1.357. */
+export function planAnswer(rateLimits: unknown, body: Record<string, unknown> = {}): ProbeResult {
+  const session = { total_cost_usd: 0, total_api_duration_ms: 0, total_duration_ms: 687, total_lines_added: 0, total_lines_removed: 0, model_usage: {} };
+  return { code: 0, stdout: `${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: 'usage', response: { session, subscription_type: 'max', rate_limits_available: true, rate_limits: rateLimits, behaviors: null, ...body } } })}\n`, stderr: '', timedOut: false };
 }
 
 /** Is this probed program the `reg query` for the claude: link handler? (it runs by its full path) */
@@ -176,7 +189,7 @@ export function buildClaudeFixture(root: string, now: number, stoppedAgoMs = 2 *
   ].join('\n') + '\n');
 
   const probeCalls: ClaudeFixture['probeCalls'] = [];
-  const usageOverride: { week?: number; text?: string } = {};
+  const usageOverride: ClaudeFixture['usageOverride'] = {};
   const probe: ProbeRunner = async (file, args, opts) => {
     const configDir = opts.env.CLAUDE_CONFIG_DIR ?? null;
     probeCalls.push({ file, args, configDir });
@@ -193,6 +206,7 @@ export function buildClaudeFixture(root: string, now: number, stoppedAgoMs = 2 *
       }
       return { code: 1, stdout: JSON.stringify({ loggedIn: false }), stderr: '', timedOut: false };
     }
+    if (isPlanRequest(args)) return usageOverride.plan ? planAnswer(usageOverride.plan) : OLD_CLI;
     if (args[0] === '-p' && args[1] === '/usage') {
       // per-org numbers close to the fixture's app history (A 72 %, B 25 %); USAGE_OVERRIDE forces a value
       const week = usageOverride.week ?? (seatOrg === ORG_B ? 28 : 70);

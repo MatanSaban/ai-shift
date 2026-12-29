@@ -11,7 +11,7 @@ import { createClaudeProvider } from '../../../src/engine/claude/index.ts';
 import { createRecordingLauncher } from '../../../src/engine/launchers.ts';
 import { cleanChildEnv } from '../../../src/engine/childEnv.ts';
 import { seatDirFor } from '../../../src/engine/claude/seats.ts';
-import { buildClaudeFixture, signInSeat, encodeCwd, ACC_B, TASK_IDLE } from './fixture.ts';
+import { buildClaudeFixture, isPlanRequest, OLD_CLI, signInSeat, encodeCwd, ACC_B, TASK_IDLE } from './fixture.ts';
 import { tempDir } from '../core/tmp.ts';
 
 const OK = JSON.stringify({ num_turns: 0, total_cost_usd: 0, local_command: 'usage', result: 'Current week (all models): 33% used · resets Dec 9, 8am (Asia/Jerusalem)' });
@@ -21,7 +21,8 @@ test('persisted snapshot: restored as stale at start, replaced by the live run, 
   let now = Date.parse('2026-12-05T10:00:00Z');
   let release: () => void = () => {};
   let calls = 0;
-  const probe: ProbeRunner = async () => {
+  const probe: ProbeRunner = async (_f, args) => {
+    if (isPlanRequest(args)) return OLD_CLI;
     calls++;
     await new Promise<void>((r) => { release = r; });
     return { code: 0, stdout: OK, stderr: '', timedOut: false };
