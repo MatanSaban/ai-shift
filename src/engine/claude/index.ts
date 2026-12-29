@@ -19,7 +19,7 @@ import type {
   WindowKind,
 } from '../../shared/contract.ts';
 import { DEV } from '../../shared/build.ts';
-import { compareVersions, id8, readJson, writeJsonAtomic, errKey, errText, ensureDir, folderExists, isInside, lateNote, QUIT_GRACE_MS } from '../util.ts';
+import { compareVersions, id8, readJson, writeJsonAtomic, errKey, errText, ensureDir, folderExists, folderGone, isInside, lateNote, QUIT_GRACE_MS } from '../util.ts';
 import { requireSeatFolder } from '../dataFolder.ts';
 import { deleteSeatFolder } from '../seatFolders.ts';
 import { conversationTitle, signInTitle } from '../texts.ts';
@@ -29,7 +29,7 @@ import { parseSessionRecord, detectStatus, type SessionInfo } from './sessions.t
 import { createOpenTurns } from './openTurns.ts';
 import { parsePlanUsageHistory, newestSample, historyWindow, type HistorySample } from './history.ts';
 import { parseResetTime } from './limits.ts';
-import { TranscriptLocator, QuotaTailCache, newestAgentWrite, writtenLately, AGENT_ACTIVE_MS, TRANSCRIPT_ACTIVE_MS } from './transcript.ts';
+import { TranscriptLocator, QuotaTailCache, importFolder, newestAgentWrite, writtenLately, AGENT_ACTIVE_MS, TRANSCRIPT_ACTIVE_MS } from './transcript.ts';
 import { bundledClis, CliResolver, type CliBinary } from './binary.ts';
 import { CliUsagePoller, limitReexhausted, limitSuperseded, type CliUsageSeat, type FreshUsage } from './cliUsage.ts';
 import { execProbe, TRY_AGAIN_MS, type ProbeResult, type ProbeRunner } from './probe.ts';
@@ -1173,6 +1173,37 @@ export function createClaudeProvider(ctx: ProviderContext, opts: ClaudeProviderO
     return tp !== null && writtenLately(tp, since, ctx.now());
   }
 
+  /**
+   * Will the Claude app of this account ask for a folder ("Can't find ...") when it opens this conversation? It does so
+   * when it has no record of the conversation yet and the folder it reads out of the transcript is gone from the disk.
+   * `origin` = the project folder, by the record of the account the conversation comes from; null = that one is unknown
+   * or not there either. null = the app will not ask, or nothing certain says so: then the move is like any other.
+   */
+  async function folderQuestion(to: AccountEntry, task: TaskState): Promise<{ origin: string | null } | null> {
+    const file = locator.find(task.id, task.cwd);
+    if (!file || !to.profile || !await folderGone(await importFolder(file, task.id), opts.folderAnswerMs)) return null;
+    if (await hasRecord(to.profile, to.uuid, task.id)) return null;
+    const from = accountById(task.accountId)?.uuid.toLowerCase();
+    const origin = copiesOf(task.id.toLowerCase()).find((c) => c.account === from)?.info.originCwd ?? null;
+    return { origin: await folderExists(origin, opts.folderAnswerMs) ? origin : null };
+  }
+
+  /** Does the app of this profile have a record of this conversation in this account? Also an old or an archived one counts. */
+  async function hasRecord(profile: ClaudeProfile, account: string, cliSessionId: string): Promise<boolean> {
+    const root = path.join(profile.dataDir, 'claude-code-sessions', account);
+    for (const org of listDirs(root)) {
+      const names = await fs.promises.readdir(path.join(root, org)).catch((): string[] => []);
+      if (names.includes(`local_${cliSessionId}.json`)) return true;
+      for (const n of names) {
+        if (!n.startsWith('local_') || !n.endsWith('.json')) continue;
+        try {
+          if (parseSessionRecord(JSON.parse(await fs.promises.readFile(path.join(root, org, n), 'utf8')), 0)?.cliSessionId === cliSessionId) return true;
+        } catch { /* half written, or gone */ }
+      }
+    }
+    return false;
+  }
+
   async function receiveHandoff(toAccountId: string, req: HandoffRequest): Promise<HandoffResult> {
     const acc = accountById(toAccountId);
     if (!acc) return { state: 'failed', detail: 'transfer.unknown_account' };
@@ -1180,6 +1211,7 @@ export function createClaudeProvider(ctx: ProviderContext, opts: ClaudeProviderO
       if (req.method === 'claude_desktop') {
         if (!acc.profile) return { state: 'failed', detail: 'surface.no_profile' };
         await ensureDesktopExe();
+        const asks = req.task.accountId.startsWith('codex:') ? null : await folderQuestion(acc, req.task);
         if (req.stillOk?.() === false) return { state: 'failed', detail: null };
         if (req.task.accountId.startsWith('codex:')) {
           if (!req.briefPath || !req.continuePrompt) return { state: 'failed', detail: 'handoff.no_brief' };
@@ -1190,9 +1222,10 @@ export function createClaudeProvider(ctx: ProviderContext, opts: ClaudeProviderO
           if (!await runDesktop(desktopLinkAction(acc.profile, desktopExe, url), req.stillOk)) return { state: 'failed', detail: noDesktop() };
           return { state: 'awaiting_user', detail: 'handoff.claude_prefilled', prompt: req.continuePrompt };
         }
-        // the automatic continue rings before the link: the hook looks for the bell as soon as the app opens it
+        // the automatic continue rings before the link: the hook looks for the bell as soon as the app opens it. Not for a
+        // conversation whose folder is gone: it cannot start before the user chooses one
         const ids = hookIds(toAccountId, req.task.id);
-        const notStarted = req.wake && autoContinue ? autoContinue.ring(...ids) : undefined; // null = it rang
+        const notStarted = req.wake && autoContinue && !asks ? autoContinue.ring(...ids) : undefined; // null = it rang
         let ok = false;
         try {
           ok = await runDesktop(desktopLinkAction(acc.profile, desktopExe, resumeUrl(req.task.id)), req.stillOk);
@@ -1201,6 +1234,7 @@ export function createClaudeProvider(ctx: ProviderContext, opts: ClaudeProviderO
         }
         if (!ok) return { state: 'failed', detail: noDesktop() };
         const prompt = req.continuePrompt.trim() ? req.continuePrompt : null;
+        if (asks) return { state: 'awaiting_user', detail: 'transfer.folder_gone', prompt, originFolder: asks.origin };
         if (notStarted === null) return { state: 'running', detail: 'transfer.auto_continue', prompt };
         return { state: 'awaiting_user', detail: 'transfer.awaiting_takeover', prompt, ...(notStarted ? { notStarted } : {}) };
       }

@@ -8,6 +8,7 @@ export interface SessionInfo {
   cliSessionId: string;       // transcript id = task id
   title: string;
   cwd: string | null;
+  originCwd: string | null;   // the folder it was started from; for a worktree of the app: the project it was made of
   model: string | null;
   permissionMode: string | null;
   createdAt: number;
@@ -39,12 +40,13 @@ export function parseSessionRecord(raw: unknown, fileMtimeMs: number): SessionIn
   const j = raw as Record<string, unknown>;
   const cli = str(j.cliSessionId) ?? str(j.lastAssistantCliSessionId);
   if (!cli) return null;
-  const folder = j.folderPlace as { cwd?: unknown } | undefined;
+  const folder = j.folderPlace as { cwd?: unknown; origin?: { cwd?: unknown } | null } | undefined;
   return {
     sessionId: str(j.sessionId) ?? '',
     cliSessionId: cli,
     title: str(j.title) ?? '',
     cwd: str(j.cwd) ?? str(folder?.cwd) ?? str(j.originCwd),
+    originCwd: str(j.originCwd) ?? str(folder?.origin?.cwd),
     model: str(j.model),
     permissionMode: str(j.permissionMode),
     createdAt: num(j.createdAt) ?? fileMtimeMs,

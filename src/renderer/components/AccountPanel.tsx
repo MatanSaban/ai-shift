@@ -10,6 +10,7 @@ import { AccountName, AllowMoves, allowMoves, RemoveAccount } from './AccountBit
 import { MoveWhat } from './MoveConsent.tsx';
 import { SeatSettings } from './SeatSettings.tsx';
 import { NotStarted, OriginalNote, TryToContinue } from './AutoContinue.tsx';
+import { FolderGone } from './FolderGone.tsx';
 import { Bdi, Button, Check, Dot, IconButton, Meter, Num, Rich } from './primitives.tsx';
 
 /** Details that are long explanations, shown in the notes list instead of the narrow detail column. */
@@ -308,6 +309,7 @@ function TransferLine({ task }: { task: TaskState }) {
       </div>
     ) : null}
     <NotStarted tr={tr} line="task__movednote" again="task__retry" />
+    <FolderGone tr={tr} line="task__movednote" />
     </>
   );
 }

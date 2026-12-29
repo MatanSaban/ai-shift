@@ -677,6 +677,13 @@ const he = {
   'seat.settings.keep': 'כתוב בהן גם אחרי כמה ימים Claude Code מוחק שיחות ישנות, והשיחות משותפות לחשבונות Claude המחוברים. בחלון ש-{app} פותח תקף הזמן הארוך יותר, של ההגדרות הראשיות או של החשבון. בכל הפעלה אחרת תקף הזמן של החשבון.',
   'notice.settings_unread': 'אי אפשר היה לקרוא את קובץ ההגדרות, אולי כי תוכנה אחרת משתמשת בו. הקובץ נשאר במקומו ({file}), ו-{app} ינסה לקרוא אותו שוב בהפעלה הבאה. בינתיים ההגדרות חדשות, ייתכן ששינויים בהן לא יישמרו, ושיחות לא עוברות לשום חשבון עד לאישור מחדש',
   'surface.cli_settings_broken': 'יש טעות בקובץ ההגדרות של Claude לחשבון הזה, ו-Claude Code לא מצליח לקרוא אותו. הוא עלול להמשיך בלי הכללים שלך, ולכן שיחות לא עוברות לחשבון הזה בחלון טרמינל עד שהטעות מתוקנת',
+
+  // a moved conversation whose folder is gone: the Claude app asks for a folder (the path follows the text)
+  'transfer.folder_gone': 'התיקייה שבה השיחה התחילה כבר לא קיימת, ולכן אפליקציית Claude תבקש לבחור תיקייה. צריך ללחוץ שם על "Choose folder" ולבחור את התיקייה הזו:',
+  'transfer.folder_gone_unknown': 'התיקייה שבה השיחה התחילה כבר לא קיימת, ולכן אפליקציית Claude תבקש לבחור תיקייה. צריך ללחוץ שם על "Choose folder" ולבחור את התיקייה של הפרויקט',
+  'folder.copy': 'העתקת נתיב התיקייה',
+  'activity.transfer_folder_gone': '"{task}" נפתחה ב-{to}. התיקייה שבה השיחה התחילה כבר לא קיימת, ולכן אפליקציית Claude תבקש לבחור תיקייה. צריך ללחוץ שם על "Choose folder" ולבחור את התיקייה הזו:',
+  'activity.transfer_folder_gone_unknown': '"{task}" נפתחה ב-{to}. התיקייה שבה השיחה התחילה כבר לא קיימת, ולכן אפליקציית Claude תבקש לבחור תיקייה. צריך ללחוץ שם על "Choose folder" ולבחור את התיקייה של הפרויקט',
 };
 
 export type Key = keyof typeof he;
@@ -1344,6 +1351,13 @@ const en: Record<Key, string> = {
   'seat.settings.keep': 'They also say after how many days Claude Code deletes old conversations, and the connected Claude accounts share their conversations. In a window that {app} opens, the longer time counts: the one in the main settings or the one of this account. Started in any other way, the time of this account counts.',
   'notice.settings_unread': 'The settings file could not be read, perhaps because another program is using it. It is still in its place ({file}), and {app} tries to read it again at the next start. Meanwhile the settings are new ones, changes to them may not be kept, and conversations move to no account until you allow it again',
   'surface.cli_settings_broken': 'There is a mistake in the file with the Claude settings for this account, and Claude Code cannot read it. It could go on without your rules, so no conversation moves to this account in a terminal window until the mistake is corrected',
+
+  // a moved conversation whose folder is gone: the Claude app asks for a folder (the path follows the text)
+  'transfer.folder_gone': 'The folder this conversation started in no longer exists, so the Claude app will ask for a folder. Click "Choose folder" there and pick this folder:',
+  'transfer.folder_gone_unknown': 'The folder this conversation started in no longer exists, so the Claude app will ask for a folder. Click "Choose folder" there and pick the project\'s folder',
+  'folder.copy': 'Copy folder path',
+  'activity.transfer_folder_gone': '"{task}" opened on {to}. The folder this conversation started in no longer exists, so the Claude app will ask for a folder. Click "Choose folder" there and pick this folder:',
+  'activity.transfer_folder_gone_unknown': '"{task}" opened on {to}. The folder this conversation started in no longer exists, so the Claude app will ask for a folder. Click "Choose folder" there and pick the project\'s folder',
 };
 
 const dicts: Record<Lang, Record<Key, string>> = { he, en };

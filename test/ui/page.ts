@@ -82,6 +82,8 @@ async function bundle(components: Record<string, string>): Promise<Bundle> {
 export interface Page {
   /** what the components sent to the engine */
   sent: UiAction[];
+  /** what the components copied */
+  copied: string[];
   /** what the updater says from the next `show` on, and what the components told it */
   update: UpdateState;
   told: UpdateVerb[];
@@ -106,6 +108,7 @@ export async function openPage(component: string, file: string, props: object = 
   const walk = (n: PageNode): PageNode[] => [n, ...n.childNodes.flatMap(walk)];
   const page: Page = {
     sent,
+    copied: [],
     update: NO_UPDATES,
     told,
     show(state, lang = 'en', other) {
@@ -113,7 +116,7 @@ export async function openPage(component: string, file: string, props: object = 
         props = other;
         m.act(() => m.render(null, root));
       }
-      const ctx = { state, lang, t: m.makeT(lang, true), now: state.now, host: { host: 'browser', mock: 'normal', frozen: true }, dispatch: (a: UiAction) => void sent.push(a), copy: async () => {}, copyPrompt: async () => null, update: page.update, tellUpdater: (verb: UpdateVerb) => void told.push(verb) };
+      const ctx = { state, lang, t: m.makeT(lang, true), now: state.now, host: { host: 'browser', mock: 'normal', frozen: true }, dispatch: (a: UiAction) => void sent.push(a), copy: async (text: string) => void page.copied.push(text), copyPrompt: async () => null, update: page.update, tellUpdater: (verb: UpdateVerb) => void told.push(verb) };
       m.act(() => m.render(m.h(m.AppCtx.Provider, { value: ctx }, m.h(m[component], props)), root));
     },
     text: (part = root) => text(part).trim(),

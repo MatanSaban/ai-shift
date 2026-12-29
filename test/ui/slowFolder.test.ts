@@ -13,7 +13,7 @@ import { tempDir } from '../engine/core/tmp.ts';
 import { createClaudeProvider } from '../../src/engine/claude/index.ts';
 import { seatDirFor } from '../../src/engine/claude/seats.ts';
 import { createRecordingLauncher } from '../../src/engine/launchers.ts';
-import { folderExists } from '../../src/engine/util.ts';
+import { folderExists, folderGone } from '../../src/engine/util.ts';
 
 const NOW = Date.now();
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -94,10 +94,14 @@ test('is the folder there? A file, a path without a drive and no answer in time 
   fs.writeFileSync(file, 'x');
   const asked: [string | null, boolean][] = [[dir, true], [file, false], [path.join(dir, 'none'), false], ['demo-app', false], ['', false], [null, false]];
   for (const [p, there] of asked) assert.equal(await folderExists(p), there, String(p));
+  // gone is said only when Windows says so
+  for (const p of [file, path.join(dir, 'none'), path.join(file, 'below')]) assert.equal(await folderGone(p), true, p);
+  for (const p of [dir, 'demo-app', '', null]) assert.equal(await folderGone(p), false, String(p));
 
   const { far, asked: questions } = silentServer(t, 'two', 0);
   assert.deepEqual(await Promise.all([folderExists(far, 50), folderExists(far, 50)]), [false, false]);
   assert.equal(await folderExists(far, 50), false);
+  assert.equal(await folderGone(far, 50), false);
   assert.equal(questions(), 1);
   assert.equal(await folderExists(dir), true, 'another folder is not held up');
 });

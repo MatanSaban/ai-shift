@@ -5,7 +5,7 @@ import { DEFAULT_CONTINUE_PROMPT, defaultSettings as engineDefaultSettings } fro
 import { CONTINUE_LIMITS, type ContinueRoute } from '../shared/autoContinue.ts';
 import { BRAND } from '../shared/brand.ts';
 
-export const SCENARIOS = ['normal', 'warn', 'exhausted', 'countdown', 'awaiting', 'noseat', 'loading', 'empty', 'pending', 'many', 'moving', 'handoffs', 'drafts', 'skipsent', 'looking', 'nocode', 'refused', 'unreadable', 'single', 'notallowed', 'told', 'reset', 'nocodex', 'newcompany', 'ownsettings'] as const;
+export const SCENARIOS = ['normal', 'warn', 'exhausted', 'countdown', 'awaiting', 'noseat', 'loading', 'empty', 'pending', 'many', 'moving', 'handoffs', 'drafts', 'skipsent', 'looking', 'nocode', 'refused', 'unreadable', 'single', 'notallowed', 'told', 'reset', 'nocodex', 'newcompany', 'ownsettings', 'foldergone'] as const;
 export type ScenarioName = (typeof SCENARIOS)[number];
 
 export function isScenario(name: string | null | undefined): name is ScenarioName {
@@ -385,12 +385,14 @@ export function buildScenario(name: ScenarioName, now: number): AppState {
       notices.push({ id: 'n-tr', kind: 'transfer', text: 'notice.transfer_countdown', taskId: t.id, at: now - 6_000, params: { task: t.title, account: A.label, to: B.label, startsAt: tr.startsAt ?? now } });
       break;
     }
+    case 'foldergone': // 'awaiting', with a conversation whose folder is gone
     case 'awaiting': {
       const t = exhaustA(A, now);
       const tr = transfer(now, t, ACC_B, 'awaiting_user', { trigger: 'limit', updatedAt: now - 20_000, detail: 'transfer.awaiting_takeover', prompt: DEFAULT_CONTINUE_PROMPT });
       t.transfer = tr;
       transfers.push(tr);
       notices.push({ id: 'n-aw', kind: 'transfer', text: 'notice.transfer_awaiting', taskId: t.id, at: now - 20_000, params: { task: t.title, to: B.label, transferId: tr.id } });
+      if (name === 'foldergone') Object.assign(tr, { detail: 'transfer.folder_gone', originFolder: 'D:\\פרויקטים\\demo-shop' });
       // An older finished move, so the panel shows the "moved" status too.
       const old = A.tasks[2];
       old.status = 'moved';
@@ -584,6 +586,10 @@ export function buildScenario(name: ScenarioName, now: number): AppState {
   }
 
   const acts = none ? [] : activity(now, accounts);
+  if (name === 'foldergone') {
+    const tr = transfers[0];
+    acts.unshift({ id: 'ac-folder', at: tr.updatedAt, kind: 'transfer', accountId: ACC_B, taskId: tr.taskId, text: 'activity.transfer_folder_gone', params: { task: A.tasks.find((x) => x.id === tr.taskId)!.title, to: B.label, folder: tr.originFolder! } });
+  }
   if (name === 'skipsent') {
     // the skip, then the send AI-Shift saw anyway
     const tk = A.tasks[3];

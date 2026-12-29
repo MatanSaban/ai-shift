@@ -1,0 +1,4 @@
+/* the folder to choose in the Claude app (FolderGone.tsx) */
+.folder { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; margin-block: 6px 4px; }
+.folder__path { max-width: 100%; font-size: 12px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; user-select: text; }
+.glist__row .folder { margin-block: 3px 5px; }

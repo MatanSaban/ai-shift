@@ -1015,7 +1015,9 @@ export function createEngine(opts: EngineOptions): Engine {
       const to = target.label;
       if (result.state === 'awaiting_user') {
         addNotice({ id: `awaiting:${id}`, kind: 'transfer', text: 'notice.transfer_awaiting', taskId: tr.info.taskId, at: now(), params: { task: shortTitle(tr.taskTitle), accountId: tr.info.fromAccountId, to, transferId: id } });
-        addActivity('transfer', target.id, tr.info.taskId, 'transfer_awaiting', { task: shortTitle(tr.taskTitle), to });
+        const folder = tr.info.originFolder;
+        if (result.detail === 'transfer.folder_gone') addActivity('transfer', target.id, tr.info.taskId, folder ? 'transfer_folder_gone' : 'transfer_folder_gone_unknown', { task: shortTitle(tr.taskTitle), to, ...(folder ? { folder } : {}) });
+        else addActivity('transfer', target.id, tr.info.taskId, 'transfer_awaiting', { task: shortTitle(tr.taskTitle), to });
       } else if (auto) {
         addActivity('transfer', target.id, tr.info.taskId, 'transfer_auto_continue', { task: shortTitle(tr.taskTitle), to });
       } else {

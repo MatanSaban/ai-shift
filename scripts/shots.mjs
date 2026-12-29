@@ -96,6 +96,12 @@ const SHOTS = [
     ['panel', `mock=handoffs&view=account&account=${A}&toasts=0&mark=2`],
     ['panel-menu', `mock=awaiting&view=account&account=${A}&toasts=0&menu=first`],
   ].map(([name, query, opts = {}]) => [`off-${name}-${l}`, `${query}&lang=${l}`, { ...opts, exact: true }])),
+  // a move whose folder is gone: the card, the row, the activity (both languages)
+  ...['he', 'en'].flatMap((l) => [
+    ['card', 'mock=foldergone&view=bar'],
+    ['row', `mock=foldergone&view=account&account=${A}&toasts=0`],
+    ['activity', 'mock=foldergone&view=activity&toasts=0'],
+  ].map(([name, query]) => [`folder-${name}-${l}`, `${query}&lang=${l}`, { exact: true }])),
   // first run, no account, one account, allowing moves, disconnecting, simple settings, About (both languages)
   ...['he', 'en'].flatMap((l) => [
     ['welcome', 'mock=normal&view=welcome'],

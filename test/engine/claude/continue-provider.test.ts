@@ -12,10 +12,11 @@ import type { HandoffRequest, Launcher } from '../../../src/shared/contract.ts';
 import { createClaudeProvider, type ClaudeProviderOptions } from '../../../src/engine/claude/index.ts';
 import { programPath } from '../../../src/engine/claude/autoContinue/entries.ts';
 import { RECORD_FILE } from '../../../src/engine/claude/autoContinue/ledger.ts';
+import { importFolder } from '../../../src/engine/claude/transcript.ts';
 import { placeIn } from '../../../src/engine/claude/autoContinue/places.ts';
 import { AWAY_URL } from '../../../src/engine/claude/wake.ts';
 import { createRecordingLauncher } from '../../../src/engine/launchers.ts';
-import { ACC_B, buildClaudeFixture, ORG_B, TASK_B, TASK_STOPPED, type ClaudeFixture } from './fixture.ts';
+import { ACC_A, ACC_B, buildClaudeFixture, ORG_A, ORG_B, TASK_B, TASK_STOPPED, type ClaudeFixture } from './fixture.ts';
 import { listing } from './claudeHome.ts';
 import { tempDir } from '../core/tmp.ts';
 
@@ -119,6 +120,85 @@ test('why it did not ring goes with the answer; the app that cannot be opened ta
   await none.p.autoContinue!.enable();
   assert.equal((await none.move(true)).state, 'failed');
   assert.deepEqual([none.opened.length, none.bells(), none.p.autoContinue!.ringOf(B, TASK_STOPPED)], [1, [], null]);
+});
+
+test('the folder of the conversation is gone: the link opens as ever, nothing rings, and the answer names the project folder', async (t) => {
+  const s = await ready(t, 'P');
+  await s.p.autoContinue!.enable();
+  const rings = { state: 'running', detail: 'transfer.auto_continue', prompt: 'my own words' };
+  const asks = (originFolder: string | null) => ({ state: 'awaiting_user', detail: 'transfer.folder_gone', prompt: 'my own words', originFolder });
+  const project = path.join(s.fx.root, 'work', 'demo-project');
+  const gone = path.join(project, 'worktrees', 'gone-1');
+  fs.mkdirSync(project);
+  const lines = fs.readFileSync(s.fx.transcript, 'utf8');
+  /** the transcript starts in this folder; the app wrote later that it stands in another one */
+  const starts = (cwd: string, ...relocated: string[]): void => fs.writeFileSync(s.fx.transcript, [
+    JSON.stringify({ type: 'mode', cwd: 'not-a-whole-path' }), JSON.stringify({ type: 'user', cwd, timestamp: new Date(NOW - 7_200_000).toISOString() }), lines.trimEnd(),
+    ...relocated.map((relocatedCwd) => JSON.stringify({ type: 'relocated', relocatedCwd, sessionId: TASK_STOPPED })), '',
+  ].join('\n'));
+  const source = path.join(s.fx.mainProfile, 'claude-code-sessions', ACC_A, ORG_A, `local_${TASK_STOPPED}.json`);
+  const old = JSON.parse(fs.readFileSync(source, 'utf8')) as object;
+  const origin = (originCwd?: string): void => fs.writeFileSync(source, JSON.stringify({ ...old, originCwd, title: `from ${originCwd}` }));
+  /** the answer, and how many bells there were when the link opened */
+  const move = async (wake?: boolean): Promise<[object, string]> => {
+    s.opened.length = 0;
+    const r = await s.move(wake);
+    const [link, ...more] = s.opened;
+    assert.deepEqual([link.split(',')[0], more], [`ClaudeProfile-Second claude://resume?session=${TASK_STOPPED}`, []]);
+    s.p.autoContinue!.drop(B, TASK_STOPPED);
+    return [r, link.split(', ')[1]];
+  };
+
+  origin(project);
+  starts(gone);
+  assert.deepEqual(await move(true), [asks(project), 'bells: 0'], 'after a limit');
+  assert.deepEqual(await move(), [asks(project), 'bells: 0'], 'by hand');
+
+  // the project folder is gone too, or nobody knows it
+  origin(path.join(s.fx.root, 'work', 'gone-too'));
+  assert.deepEqual(await move(true), [asks(null), 'bells: 0']);
+  origin();
+  assert.deepEqual(await move(true), [asks(null), 'bells: 0']);
+  origin(project);
+
+  // the newest `relocated` line wins, in both directions
+  starts(gone, path.join(project, 'gone-2'), project);
+  assert.deepEqual(await move(true), [rings, 'bells: 1']);
+  starts(s.fx.cwd, project, gone);
+  assert.deepEqual(await move(true), [asks(project), 'bells: 0']);
+
+  // the folder is there
+  starts(s.fx.cwd);
+  assert.deepEqual(await move(true), [rings, 'bells: 1']);
+
+  // the other account has a record of it: the app opens that one, also an archived one and one of another name
+  starts(gone);
+  const records = path.join(s.fx.secondProfile, 'claude-code-sessions', ACC_B, ORG_B);
+  for (const name of [`local_${TASK_STOPPED}.json`, 'local_66666666-bbbb-4bbb-8bbb-000000000006.json']) {
+    const file = path.join(records, name);
+    fs.writeFileSync(file, JSON.stringify({ sessionId: name.slice(0, -5), cliSessionId: TASK_STOPPED, cwd: gone, isArchived: true, createdAt: NOW, lastActivityAt: NOW }));
+    fs.utimesSync(file, new Date(NOW - 40 * 86_400_000), new Date(NOW - 40 * 86_400_000)); // older than what is listed
+    assert.deepEqual(await move(true), [rings, 'bells: 1'], name);
+    fs.rmSync(file);
+  }
+  assert.deepEqual((await move(true))[0], asks(project), 'and without it the app asks again');
+});
+
+test('the folder of a conversation in its transcript: a long line, a line without an end, another conversation, no file', async () => {
+  const file = path.join(tempDir('shift-import-folder-'), 'x.jsonl');
+  const read = async (...lines: unknown[]): Promise<string | null> => {
+    fs.writeFileSync(file, lines.map((l) => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n'));
+    return importFolder(file, 'x');
+  };
+  const [one, two] = ['D:\\פרויקטים\\one', 'D:\\demo\\two'];
+  const long = { type: 'user', message: { content: `${'א'.repeat(1_500_000)} "cwd":"D:\\\\quoted"` }, toolUseResult: { cwd: 'D:\\nested' } };
+  assert.equal(await read(long, { type: 'user', cwd: one }, { type: 'user', cwd: two }), one);
+  assert.equal(await read({ cwd: one }, long, { type: 'relocated', relocatedCwd: two, sessionId: 'x' }), two, 'the last line, without an end');
+  assert.equal(await read({ cwd: one }, { type: 'relocated', relocatedCwd: two, sessionId: 'y' }), one);
+  assert.equal(await read({ cwd: one }, '{"type":"relocated","sessionId":"x","relocatedCwd":"D:'), one);
+  assert.equal(await read(long), null);
+  assert.equal(await read(), null);
+  assert.equal(await importFolder(`${file}.none`, 'x'), null);
 });
 
 test('a later try: rings, and opens another page and then the conversation, unless its hook asked already', async (t) => {

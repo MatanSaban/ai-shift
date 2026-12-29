@@ -289,10 +289,11 @@ export function createContinueFlow(h: FlowHost): ContinueFlow {
 
 /**
  * Can a click start it? It waits for the user in the Claude app, after a limit, with the conversation itself (no
- * draft). One that works without asking is not offered as long as the option for those is off.
+ * draft). One that works without asking is not offered as long as the option for those is off, and one whose folder is
+ * gone cannot start before the user chooses a folder in the app.
  */
 export const canBeStarted = (tr: TransferRecord, side: ContinueSide | null): boolean =>
-  !!side?.on() && tr.info.state === 'awaiting_user' && tr.info.method === 'claude_desktop' && tr.limitAt !== null && !isDraftRecord(tr)
+  !!side?.on() && tr.info.state === 'awaiting_user' && tr.info.method === 'claude_desktop' && tr.limitAt !== null && !isDraftRecord(tr) && tr.info.detail !== 'transfer.folder_gone'
   && !tr.retry?.inFlight && (tr.info.notStarted !== 'mode' || side.view().allowBypass);
 
 /** The card, the row and the tray. */

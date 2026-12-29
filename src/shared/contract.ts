@@ -42,6 +42,7 @@ export interface TransferInfo {
   updatedAt: number;
   detail: string | null;         // i18n key (always a key, never ready-made text)
   prompt?: string | null;        // text the user may need to paste / send (the "copy prompt" button); set for awaiting_user
+  originFolder?: string | null;  // with detail 'transfer.folder_gone': the project folder to choose in the Claude app; null = unknown, or gone too
   retry?: { until: number; nextAt: number; attempts: number } | null; // AI-Shift retries the automatic continue while the user is away (until = end of the window, nextAt = next attempt)
   // set on an awaiting_user hand-over that is a prefilled draft in the target app (one per target at a time):
   // behind = transfers queued behind it for the same target; auto = AI-Shift notices the send by itself (Codex app drafts)
@@ -212,7 +213,7 @@ export interface HandoffRequest {
   // the conversation work? false = open nothing (what is answered then does not count, the engine decides anew)
   stillOk?(): boolean;
 }
-export interface HandoffResult { state: 'running' | 'awaiting_user' | 'failed'; detail: string | null; prompt?: string | null; notStarted?: ContinueRefusal; } // prompt: always filled for awaiting_user; notStarted: a `wake` that was refused
+export interface HandoffResult { state: 'running' | 'awaiting_user' | 'failed'; detail: string | null; prompt?: string | null; notStarted?: ContinueRefusal; originFolder?: string | null; } // prompt: always filled for awaiting_user; notStarted: a `wake` that was refused; originFolder: see TransferInfo
 
 export interface Provider {
   id: ProviderId;

@@ -141,6 +141,28 @@ test('it was not started: the card of every other move, with the reason, and a t
   }
 });
 
+test('the folder is gone: the move waits for the user, no click and no later try starts it, and it is done like every other', async (t) => {
+  for (const folder of ['D:\\Projects\\demo-shop', null]) {
+    const s = await setup(t);
+    s.P.receiveHandoff = async (to, req) => {
+      s.P.handoffs.push({ to, req });
+      return { state: 'awaiting_user', detail: 'transfer.folder_gone', prompt: req.continuePrompt, originFolder: folder };
+    };
+    await s.moves();
+    assert.equal(s.P.handoffs[0].req.wake, true, 'the provider decides');
+    assert.deepEqual([s.tr().state, s.tr().detail, s.tr().originFolder, s.tr().prompt], ['awaiting_user', 'transfer.folder_gone', folder, DEFAULT_CONTINUE_PROMPT]);
+    assert.deepEqual([s.tr().notStarted, s.tr().retry, s.tr().canStart, s.card()], [undefined, undefined, undefined, true]);
+    const line = s.engine.getState().activity[0];
+    assert.deepEqual([line.text, line.params?.folder], folder ? ['activity.transfer_folder_gone', folder] : ['activity.transfer_folder_gone_unknown', undefined]);
+    await s.does({ type: 'tasks.continue', accountId: B, taskIds: ['x0'] });
+    assert.deepEqual([s.errors(), s.side.events], [['continue.nothing'], []]);
+    // the user chose a folder, so the app went on with a copy of its own: nothing here says so
+    s.clock.now += AWAITING_DONE_MS;
+    await until('its end', () => s.tr().state === 'done');
+    assert.deepEqual([s.tr().detail, s.card(), s.side.events], ['transfer.opened_app', false, []]);
+  }
+});
+
 test('refused before it rang: the move waits at once, and says why', async (t) => {
   for (const [why, again] of [['mode', false], ['too_old', false], ['working', true], ['gap', true]] as const) {
     const s = await setup(t);

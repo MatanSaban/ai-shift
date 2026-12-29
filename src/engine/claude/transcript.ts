@@ -1,5 +1,6 @@
 // Transcript files (~/.claude/projects/<encoded cwd>/<cliSessionId>.jsonl): locate them and read
-// only their tail. The projects folder can hold many GB: never scan file contents broadly.
+// only their tail (importFolder alone reads a whole one). The projects folder can hold many GB: never scan file
+// contents broadly.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -73,6 +74,52 @@ export function readTailLines(file: string, maxBytes: number = TAIL_BYTES): stri
   } finally {
     if (fd !== null) try { fs.closeSync(fd); } catch { /* ignore */ }
   }
+}
+
+/**
+ * The folder the Claude app puts a conversation into when it takes it over by its transcript: the one of the newest
+ * `relocated` line of this conversation, else the first folder in it. That can be another one than the conversation
+ * works in now, for example when its worktree was made anew. All of the file is read (it can have many MB), in the
+ * background and piece by piece. null = no folder in it, or the file cannot be read.
+ */
+export async function importFolder(file: string, cliSessionId: string): Promise<string | null> {
+  let first: string | null = null;
+  let relocated: string | null = null;
+  const look = (lines: Buffer): void => {
+    for (const [key, wanted] of [['"cwd"', () => first === null], ['"relocatedCwd"', () => true]] as const) {
+      for (let at = lines.indexOf(key); at >= 0 && wanted();) {
+        const end = lines.indexOf(10, at);
+        try {
+          const j = JSON.parse(lines.toString('utf8', lines.lastIndexOf(10, at) + 1, end < 0 ? undefined : end)) as Record<string, unknown>;
+          if (key === '"cwd"') {
+            if (typeof j.cwd === 'string' && path.isAbsolute(j.cwd)) first = j.cwd;
+          } else if (j.type === 'relocated' && j.sessionId === cliSessionId && typeof j.relocatedCwd === 'string' && j.relocatedCwd) relocated = j.relocatedCwd;
+        } catch { /* a line that is being written */ }
+        at = end < 0 ? -1 : lines.indexOf(key, end);
+      }
+    }
+  };
+  let fh: fs.promises.FileHandle | null = null;
+  try {
+    fh = await fs.promises.open(file, 'r');
+    let rest: Buffer[] = []; // the pieces of a line that has no end yet
+    for (;;) {
+      const { bytesRead, buffer } = await fh.read(Buffer.allocUnsafe(1024 * 1024), 0, 1024 * 1024, null);
+      if (!bytesRead) break;
+      const end = buffer.lastIndexOf(10, bytesRead - 1) + 1;
+      if (end) {
+        look(Buffer.concat([...rest, buffer.subarray(0, end)]));
+        rest = [];
+      }
+      rest.push(buffer.subarray(end, bytesRead));
+    }
+    look(Buffer.concat(rest));
+  } catch {
+    return null;
+  } finally {
+    await fh?.close().catch(() => {});
+  }
+  return relocated ?? first;
 }
 
 /**

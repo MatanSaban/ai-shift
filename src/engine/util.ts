@@ -53,22 +53,35 @@ export function writeTextAtomic(file: string, text: string): void {
 /** How long a folder may take to say that it is there. */
 export const FOLDER_ANSWER_MS = 5000;
 /** Folders that have not answered yet, asked about once: every open question holds one of the few threads Node reads files with. */
-const asked = new Map<string, Promise<boolean>>();
+const asked = new Map<string, Promise<FolderAnswer>>();
+/** gone = Windows says that nothing is there, or no folder; unclear = it says something else, or nothing in time */
+type FolderAnswer = 'there' | 'gone' | 'unclear';
 
 /**
  * Is there a folder at this path? The engine runs in the process that also moves the bar, and Windows can take a minute
  * to say that a server does not answer. So the question waits in the background, and no answer in time means no.
  */
 export async function folderExists(dir: string | null, limitMs = FOLDER_ANSWER_MS): Promise<boolean> {
-  if (!dir || !path.isAbsolute(dir)) return false;
+  return (await askFolder(dir, limitMs)) === 'there';
+}
+
+/** Is it certain that there is no folder at this path? No answer in time does not say so. */
+export async function folderGone(dir: string | null, limitMs = FOLDER_ANSWER_MS): Promise<boolean> {
+  return (await askFolder(dir, limitMs)) === 'gone';
+}
+
+async function askFolder(dir: string | null, limitMs: number): Promise<FolderAnswer> {
+  if (!dir || !path.isAbsolute(dir)) return 'unclear';
   let answer = asked.get(dir);
   if (!answer) {
-    answer = fs.promises.stat(dir).then((s) => s.isDirectory(), () => false).finally(() => asked.delete(dir));
+    answer = fs.promises.stat(dir)
+      .then((s): FolderAnswer => (s.isDirectory() ? 'there' : 'gone'), (err): FolderAnswer => (/^(ENOENT|ENOTDIR)$/.test(err?.code) ? 'gone' : 'unclear'))
+      .finally(() => asked.delete(dir));
     asked.set(dir, answer);
   }
   let timer: NodeJS.Timeout | undefined;
   try {
-    return await Promise.race([answer, new Promise<boolean>((r) => { timer = setTimeout(r, limitMs, false); })]);
+    return await Promise.race([answer, new Promise<FolderAnswer>((r) => { timer = setTimeout(r, limitMs, 'unclear'); })]);
   } finally {
     clearTimeout(timer);
   }

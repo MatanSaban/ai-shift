@@ -1,5 +1,6 @@
 import { useApp } from '../ctx.ts';
 import { accountLabel, stampText } from '../format.ts';
+import { FolderToChoose } from './FolderGone.tsx';
 import { Msg } from './Msg.tsx';
 import { IconClose } from './icons.tsx';
 import { Bdi, IconButton, Num } from './primitives.tsx';
@@ -42,6 +43,7 @@ export function ActivityPanel({ phase, onClose }: { phase: string; onClose(): vo
                   </>
                 ) : null}
                 <Msg text={e.text} params={e.params} />
+                {e.text === 'activity.transfer_folder_gone' && e.params?.folder ? <FolderToChoose folder={String(e.params.folder)} /> : null}
               </span>
             </li>
           ))}

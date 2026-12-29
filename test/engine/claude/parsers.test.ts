@@ -42,6 +42,9 @@ test('parseSessionRecord: tolerant of missing fields, rejects non-records', () =
   assert.equal(r.cwd, 'D:\\x');
   assert.equal(r.lastActivityAt, 42);
   assert.equal(r.archived, false);
+  assert.equal(r.originCwd, null);
+  assert.equal(parseSessionRecord({ cliSessionId: 'abc', cwd: 'D:\\x\\tree', originCwd: 'D:\\x' }, 1)!.originCwd, 'D:\\x');
+  assert.equal(parseSessionRecord({ cliSessionId: 'abc', folderPlace: { cwd: 'D:\\x\\tree', origin: { cwd: 'D:\\x' } } }, 1)!.originCwd, 'D:\\x');
   assert.equal(parseSessionRecord({ cliSessionId: 'abc', isArchived: true }, 1)!.archived, true);
 });
 

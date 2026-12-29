@@ -440,12 +440,13 @@ export function confirmTransfer(tr: TransferRecord, now: number): boolean {
 
 export function applyHandoffResult(
   tr: TransferRecord,
-  result: { state: 'running' | 'awaiting_user' | 'failed'; detail: string | null; prompt?: string | null },
+  result: { state: 'running' | 'awaiting_user' | 'failed'; detail: string | null; prompt?: string | null; originFolder?: string | null },
   now: number,
 ): void {
   tr.info.state = result.state;
   tr.info.detail = result.detail;
   if (result.prompt !== undefined) tr.info.prompt = result.prompt;
+  if (result.originFolder !== undefined) tr.info.originFolder = result.originFolder;
   tr.info.updatedAt = now;
   tr.info.startsAt = null;
 }
