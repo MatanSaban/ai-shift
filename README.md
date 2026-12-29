@@ -272,6 +272,8 @@ installer only for yourself, add `-- --for-inspection`; its name then says INSPE
 
 After that the installer is signed for the updates and put on GitHub: `node scripts/release.mjs sign`, then
 `node scripts/release.mjs publish`. Only an installer whose build got to the end, with every check passed, is signed.
+A published release is never taken back, because installed copies remember the newest version they saw and take no older
+one: a mistake in it is put right in a newer release.
 The key is made once with `node scripts/release-key.mjs` and is not part of this repository. If you publish an
 edition of your own, change `REPOSITORY` in `src/shared/brand.ts` and `RELEASE_KEYS` in `src/main/update/keys.ts`: with
 the ones that are there now, it would update itself to the AI-Shift of this repository.

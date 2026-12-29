@@ -16,7 +16,7 @@ import { tempDir } from '../core/tmp.ts';
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
-const NOW = Date.parse('2026-12-29T12:35:30Z');
+const NOW = Date.parse('2026-12-29T12:35:00Z');
 const RESET = '2027-01-04T19:00:00+00:00';
 const RESET_AT = Date.parse(RESET);
 
@@ -91,7 +91,7 @@ test('an answer that is not as expected is none: never a crash, never a number f
     'not an object': [1], 'rows of another kind': { ...REAL, limits: {} }, 'a row that is none': { ...REAL, limits: [null] }, 'a row without a percent': { ...REAL, limits: [{ kind: 'weekly_all' }] },
     'a percent as text': week({ utilization: '10' }), 'no percent': week({ utilization: undefined }), 'below zero': week({ utilization: -1 }),
     'a fraction, while the row has a percent': week({ utilization: 0.1 }), 'another number than the row': week({ utilization: 12 }),
-    'a reset that is no date': week({ resets_at: 'Jan 4, 9pm' }), 'a reset as a number': week({ resets_at: 1798484400 }), 'a date that does not exist': week({ resets_at: '2027-99-99T00:00:00Z' }), 'no reset at all': week({ resets_at: undefined }),
+    'a reset that is no date': week({ resets_at: 'Jan 4, 9pm' }), 'a reset as a number': week({ resets_at: Date.UTC(2026, 11, 28, 19) / 1000 }), 'a date that does not exist': week({ resets_at: '2027-99-99T00:00:00Z' }), 'no reset at all': week({ resets_at: undefined }),
     'a window that is a list': { ...REAL, seven_day: [] }, 'a row of the week without its window': { ...REAL, seven_day: null },
     'models of another form': { ...REAL, model_scoped: { Fable: 17 } }, 'a model without a name': { ...REAL, model_scoped: [{ utilization: 17, resets_at: RESET }] },
   })) assert.deepEqual([parse(limits).reason, parse(limits).windows], ['shape', []], what);

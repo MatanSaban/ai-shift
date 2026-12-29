@@ -104,14 +104,14 @@ test('an update that gives up after it asked AI-Shift to quit starts it again; n
   assert.deepEqual(INSTALLER_ARGS, ['/S', '--force-run']);
 });
 
-test('an AI-Shift that said it quits gets three minutes until its processes are gone; after any other answer it is ten seconds', () => {
+test('an AI-Shift that said it quits, or did not answer in time, gets three minutes until its processes are gone; after any other answer it is ten seconds', () => {
   const body = macro(installer, 'customCheckAppRunning');
   const from = body.indexOf('askToQuit:');
   const pause = 250;
-  assert.deepEqual(body.slice(from, from + 18), [
+  assert.deepEqual(body.slice(from, from + 19), [
     'askToQuit:', '!insertmacro callApp "--quit" 40000',
     `StrCpy $R3 ${10_000 / pause}`,
-    `\${If} $R0 == "${EXIT.done}"`, // as text: "=" takes the "error" and the "timeout" of nsExec for 0
+    `\${If} $R0 == "${EXIT.done}"`, '${OrIf} $R0 == "timeout"', // as text: "=" takes the "error" and the "timeout" of nsExec for 0
     `StrCpy $R3 ${(3 * 60_000) / pause}`,
     '${EndIf}',
     'StrCpy $R1 0', '${Do}', 'ClearErrors', 'FileOpen $R2 "${APP_EXE}" a', '${IfNot} ${Errors}', 'FileClose $R2', 'Goto notRunning', '${EndIf}',

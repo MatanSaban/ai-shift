@@ -45,7 +45,7 @@ function Buttons({ update: u, size }: { update: UpdateState; size?: 'sm' }) {
       if (u.byHand) return <Button size={size} variant="primary" data-act="update-page" onClick={page}>{t('update.page')}</Button>;
       return (
         <>
-          <Button size={size} variant="primary" data-act="update-install" onClick={() => tellUpdater('install')}>{t('update.install')}</Button>
+          <Button size={size} variant="primary" data-act="update-install" disabled={u.installPause} onClick={() => tellUpdater('install')}>{t('update.install')}</Button>
           {notes}
         </>
       );
@@ -56,7 +56,7 @@ function Buttons({ update: u, size }: { update: UpdateState; size?: 'sm' }) {
       return notes;
     case 'failed':
       // the offer is still there: the same version once more
-      return u.version ? <Button size={size} variant="primary" data-act="update-retry" onClick={() => tellUpdater('install')}>{t('notice.retry')}</Button> : null;
+      return u.version ? <Button size={size} variant="primary" data-act="update-retry" disabled={u.installPause} onClick={() => tellUpdater('install')}>{t('notice.retry')}</Button> : null;
     default:
       return null;
   }
@@ -73,7 +73,7 @@ export function Updates() {
           <span><Sentence update={u} /></span>
           {u.checkedAt !== null ? <span class="row__hint">{t('update.checked', { when: agoText(t, u.checkedAt, now) })}</span> : null}
         </span>
-        {updateRuns(u) ? null : <Button size="sm" data-act="update-check" disabled={u.phase === 'checking'} onClick={() => tellUpdater('check')}>{t('update.check')}</Button>}
+        {updateRuns(u) ? null : <Button size="sm" data-act="update-check" disabled={u.phase === 'checking' || u.checkPause} onClick={() => tellUpdater('check')}>{t('update.check')}</Button>}
       </div>
       {u.phase === 'available' ? <p class="hint"><Offer update={u} /></p> : null}
       <div class="updates__actions"><Buttons update={u} size="sm" /></div>
@@ -103,7 +103,7 @@ export function UpdateCard({ update: u, head }: { update: UpdateState; head: JSX
         {u.phase === 'installing' ? null : (
           <div class="toast__actions toast__actions--row">
             <Buttons update={u} />
-            {again ? <Button variant="primary" data-act="update-retry" onClick={() => tellUpdater('check')}>{t('notice.retry')}</Button> : null}
+            {again ? <Button variant="primary" data-act="update-retry" disabled={u.checkPause} onClick={() => tellUpdater('check')}>{t('notice.retry')}</Button> : null}
             {updateRuns(u) ? null : <Button variant="ghost" data-act="update-later" onClick={() => tellUpdater('later')}>{t(u.phase === 'available' ? 'update.later' : 'notice.dismiss')}</Button>}
           </div>
         )}

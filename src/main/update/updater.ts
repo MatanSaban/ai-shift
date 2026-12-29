@@ -124,9 +124,8 @@ export function createUpdater(o: UpdaterOptions): Updater {
   /** The signed manifest behind `available`, and the only thing that is ever installed. */
   let offer: Manifest | null = null;
   let checking: { byClick: boolean; stop: AbortController } | null = null;
-  /** the last click on "Check now" that asked GitHub, and the last one that began to install */
-  let checkClick = -Infinity;
-  let installClick = -Infinity;
+  /** for CLICK_PAUSE_MS after a click that asked GitHub: on "Check now", and on the button that installs */
+  const pauses = { checkPause: false, installPause: false };
   let installing: { stop: AbortController; done: Promise<void> } | null = null;
   /** installers that were given up (HUNG_MS) and are not gone yet: their files stay held */
   let hung = 0;
@@ -165,7 +164,7 @@ export function createUpdater(o: UpdaterOptions): Updater {
     // no card comes up over a fullscreen app; the one of an update that the user started is there already
     const card = worthACard() && (installing !== null || !fullscreen());
     if (!card && worthACard()) soon();
-    state = { ...state, card };
+    state = { ...state, ...pauses, card };
     o.show(state);
   }
 
@@ -352,8 +351,17 @@ export function createUpdater(o: UpdaterOptions): Updater {
 
   // ---- the words of the page -------------------------------------------------------------------------
 
-  /** A click so soon after the one before asks nobody: the page gets the state as it is. (A clock can be set back.) */
-  const tooSoon = (since: number): boolean => Math.abs(now() - since) < CLICK_PAUSE_MS;
+  /**
+   * This click asks GitHub. The next one like it asks nobody for a while, and the page has its button off until then.
+   * It is a timer that ends this, not the time of day: a clock can be set back.
+   */
+  function startPause(click: keyof typeof pauses): void {
+    pauses[click] = true;
+    after(CLICK_PAUSE_MS, () => {
+      pauses[click] = false;
+      publish();
+    });
+  }
 
   const verbs: Record<UpdateVerb, () => void> = {
     get: () => undefined,
@@ -364,13 +372,13 @@ export function createUpdater(o: UpdaterOptions): Updater {
         go('checking');
         return;
       }
-      if (tooSoon(checkClick)) return;
-      checkClick = now();
+      if (pauses.checkPause) return;
+      startPause('checkPause');
       void check(true);
     },
     install() {
-      if (installing || !offer || !o.hold || state.version !== offer.version || tooSoon(installClick)) return;
-      installClick = now();
+      if (installing || !offer || !o.hold || state.version !== offer.version || pauses.installPause) return;
+      startPause('installPause');
       checking?.stop.abort();
       const stop = new AbortController();
       installing = { stop, done: Promise.resolve() };

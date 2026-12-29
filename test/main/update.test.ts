@@ -52,7 +52,7 @@ test('update, row 1: a click downloads, checks and starts the installer, with ex
   publish(feed);
   const r = rig(t, { source: sourceOf(feed), request: nodeTransport });
   assert.equal(await checkNow(r), 'available');
-  assert.deepEqual({ ...r.state(), checkedAt: 0 }, { supported: true, byHand: false, phase: 'available', card: true, version: '0.1.2', size: installer.length, percent: 0, waitingFor: null, failure: null, checkedAt: 0 });
+  assert.deepEqual({ ...r.state(), checkedAt: 0 }, { supported: true, byHand: false, phase: 'available', card: true, version: '0.1.2', size: installer.length, percent: 0, waitingFor: null, failure: null, checkedAt: 0, checkPause: true, installPause: false });
   assert.deepEqual(feed.asked, [MANIFEST_PATH], 'nothing is downloaded before the click');
   assert.equal(r.started.length, 0);
 
@@ -297,7 +297,7 @@ test('update, row 6: the newest version ever seen is known after a restart too',
   assert.equal(JSON.parse(fs.readFileSync(record(first), 'utf8')).newest, '0.1.5');
   await first.updater.stop();
 
-  // the offer is gone with the restart: an older one counts as no answer, not as an offer and not as "the latest"
+  // the offer is gone with the restart: an older one is no usable answer, not an offer and not "the latest"
   let r = first.restart();
   for (const version of ['0.1.2', '0.1.1', '0.1.0']) {
     now(version);
@@ -649,7 +649,7 @@ test('update, row 9: a notice about the settings that comes up during a look of 
   assert.deepEqual([asked, r.state().phase], [1, 'idle']);
 });
 
-test('update, row 9: "Check now" asks at most once in ten seconds; a click in between shows how it stands', async (t) => {
+test('update, row 9: "Check now" asks at most once in ten seconds; its button is off in between, and a click changes nothing', async (t) => {
   const source = updateSource(brandOf('test'), { url: 'http://127.0.0.1:7999', keys: [owner.key] })!;
   const request = tableTransport({ [manifestUrl(source)]: { bytes: signedManifest(contentFor('0.1.2', installer), owner) } });
   const r = rig(t, { source, request });
@@ -660,7 +660,7 @@ test('update, row 9: "Check now" asks at most once in ten seconds; a click in be
   const shown = r.shown.length;
   for (let ms = 0; ms < CLICK_PAUSE_MS; ms += 1000) {
     const s = r.updater.act('check');
-    assert.deepEqual([s.phase, s.version, s.card], ['available', '0.1.2', true]);
+    assert.deepEqual([s.phase, s.version, s.card, s.checkPause, s.installPause], ['available', '0.1.2', true, true, false]);
     await rest();
     await r.clock.pass(ms === 9000 ? 999 : 1000);
   }
@@ -668,6 +668,7 @@ test('update, row 9: "Check now" asks at most once in ten seconds; a click in be
   await rest();
   assert.deepEqual([request.asked.length, r.shown.length], [1, shown], 'one request, and nothing flickers');
   await r.clock.pass(1);
+  assert.deepEqual([r.shown.length, r.shown.at(-1)!.checkPause], [shown + 1, false], 'the page is told that the button works again');
   r.updater.act('check');
   await rest();
   assert.equal(request.asked.length, 2);
@@ -677,12 +678,13 @@ test('update, row 9: "Check now" asks at most once in ten seconds; a click in be
   let wrong = 0;
   const look = rig(t, { source, request, clock, now: () => clock.now() + wrong });
   await clock.pass(FIRST_LOOK_MS);
-  assert.equal(request.asked.length, 3);
+  assert.deepEqual([request.asked.length, look.state().checkPause], [3, false]);
   look.updater.act('check');
   await rest();
   assert.equal(request.asked.length, 4);
   // the clock of Windows is set back by an hour: nobody waits for that hour
   wrong = -HOUR;
+  await clock.pass(CLICK_PAUSE_MS);
   look.updater.act('check');
   await rest();
   assert.equal(request.asked.length, 5);
@@ -709,13 +711,14 @@ test('update, row 9: "Update and restart" and "Cancel" by turns ask for the inst
   const shown = r.shown.length;
   for (let ms = 0; ms < CLICK_PAUSE_MS; ms += 1000) {
     const s = r.updater.act('install');
-    assert.deepEqual([s.phase, s.version, s.card], ['available', '0.1.2', false]);
+    assert.deepEqual([s.phase, s.version, s.card, s.installPause], ['available', '0.1.2', false, true]);
     await r.clock.pass(ms === 9000 ? 999 : 1000);
   }
   r.updater.act('install');
   await rest();
   assert.deepEqual([asked(), r.shown.length, r.files()], [1, shown, []], 'one request, nothing flickers, and nothing is written');
   await r.clock.pass(1);
+  assert.equal(r.shown.at(-1)!.installPause, false);
   r.updater.act('install');
   await until('some of it', () => r.state().percent > 0);
   assert.equal(asked(), 2);
@@ -931,6 +934,7 @@ test('update, row 14: an installer that ended is not given up a second time', as
   await until('the start', () => r.started.length > 0);
   r.started[0].end(2);
   await until('the failure', () => r.state().phase === 'failed');
+  await r.clock.pass(CLICK_PAUSE_MS); // its button works again: the last that there is to say
   const said = [r.log.length, r.shown.length];
   await r.clock.pass(2 * HUNG_MS);
   assert.deepEqual([r.log.length, r.shown.length], said);

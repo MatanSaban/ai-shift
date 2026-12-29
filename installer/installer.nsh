@@ -300,9 +300,12 @@
     !insertmacro callApp "--quit" 40000
     ; Windows allows writing to an exe only when none of its processes is left. After a 0 all of them are on their way
     ; out, but on a PC that is busy it can take Windows more than a minute to clear them away: up to 3 minutes for that.
-    ; After any other answer it is 10 seconds. (As text: a comparison of numbers takes "error" and "timeout" for 0.)
+    ; The same after "timeout": on such a PC the 40 seconds can pass before the answer is there, although AI-Shift is on
+    ; its way out already. After any other answer it is 10 seconds. (As text: a comparison of numbers takes "error" and
+    ; "timeout" for 0.)
     StrCpy $R3 40
     ${If} $R0 == "0"
+    ${OrIf} $R0 == "timeout"
       StrCpy $R3 720
     ${EndIf}
     StrCpy $R1 0

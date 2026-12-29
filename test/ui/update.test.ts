@@ -112,6 +112,12 @@ test('About: how far it is, "Check now", the switch, and the buttons of each pha
   assert.equal(show(failed('damaged', { version: '0.1.2' })), t('update.failed.damaged'));
   assert.deepEqual(clicks(p), { 'update-check': 'check', 'update-retry': 'install' });
 
+  // a button whose click would do nothing yet is off, and only that one
+  const off = (u: UpdateState): string[] => (show(u), p.acts().filter((a) => p.all(a)[0].getAttribute('disabled') === 'true'));
+  assert.deepEqual([off(OFFER), off(failed('damaged', { version: '0.1.2' }))], [[], []]);
+  assert.deepEqual([off({ ...OFFER, checkPause: true }), off({ ...OFFER, installPause: true })], [['update-check'], ['update-install']]);
+  assert.deepEqual(off(failed('damaged', { version: '0.1.2', installPause: true })), ['update-retry']);
+
   // the switch shows the setting and changes nothing else
   const [button] = p.all('switch', 'role');
   assert.equal(button.getAttribute('aria-checked'), 'true');
@@ -150,6 +156,11 @@ test('the card: what it says and which buttons it has, in both languages', async
       assert.equal(shown.includes(flat(t('update.failed.still'))), subs.includes('update.failed.still'));
       assert.deepEqual(clicks(p), buttons, `${lang}: ${text}`);
       assert.equal(p.all('update-card')[0].getAttribute('role'), u.phase === 'failed' ? 'alert' : u.phase === 'downloading' ? null : 'status');
+      // "Retry" is off while the word that it says would do nothing yet
+      if (buttons['update-retry']) for (const word of ['check', 'install']) {
+        p.show(state, lang, { toast: updateToast({ ...u, [`${word}Pause`]: true })[0], onHide() {} });
+        assert.equal(p.all('update-retry')[0].getAttribute('disabled') === 'true', word === buttons['update-retry'], `${lang}: ${text}`);
+      }
     }
   }
   assert.deepEqual(p.sent, [], 'nothing goes to the engine');
@@ -176,6 +187,12 @@ test('update, row 19: the texts name GitHub and the IP address, and leave the na
     assert.ok(keys.length >= 25);
     for (const k of keys) assert.doesNotMatch(texts[lang][k], /https?:|\.exe|sha/i, k);
   }
+  // the installer waits up to three minutes for AI-Shift to be gone (installer.nsh), and nothing is on the screen meanwhile
+  assert.match(texts.en['update.installing'], /a few minutes/);
+  assert.match(texts.he['update.installing'], /כמה דקות/);
+  // also said when there was an answer, but one that is older than what was there before (updater.ts)
+  assert.match(texts.en['update.failed.network'], /no usable answer/);
+  assert.match(texts.he['update.failed.network'], /לא התקבלה תשובה תקינה/);
   assert.match(texts.en['data.local'], /no server of its own/);
   assert.match(texts.he['data.local'], /שרת משלו/);
 });

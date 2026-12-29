@@ -45,10 +45,12 @@ export interface UpdateState {
   waitingFor: 'move' | 'fullscreen' | null;
   failure: UpdateFailure | null;
   checkedAt: number | null;      // epoch ms of the last check that got a valid answer
+  checkPause: boolean;           // the last click on "Check now" was a moment ago: another one does nothing yet
+  installPause: boolean;         // the same for the click that installs
 }
 
 /** What a build without an updater says, and the page until it knows better. */
-export const NO_UPDATES: UpdateState = { supported: false, byHand: false, phase: 'idle', card: false, version: null, size: null, percent: 0, waitingFor: null, failure: null, checkedAt: null };
+export const NO_UPDATES: UpdateState = { supported: false, byHand: false, phase: 'idle', card: false, version: null, size: null, percent: 0, waitingFor: null, failure: null, checkedAt: null, checkPause: false, installPause: false };
 
 export type HostEvent =
   | { type: 'hover'; inside: boolean }      // pointer inside / outside the window bounds (main polls the cursor)
