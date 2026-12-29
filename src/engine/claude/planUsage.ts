@@ -40,6 +40,11 @@ const FIVE_HOUR: WindowHead = { id: 'five_hour', kind: 'session', model: null, w
 const SEVEN_DAY: WindowHead = { id: 'seven_day', kind: 'weekly', model: null, windowMinutes: 10080 };
 /** the ids are those of the lines of `/usage`, e.g. "Current week (Fable)" */
 const perModel = (model: string): WindowHead => ({ id: `seven_day_${slug(model)}`, kind: 'weekly_model', model, windowMinutes: 10080 });
+/** `/usage` says "Sonnet only", the row of the server "Sonnet" */
+const SONNET = perModel('Sonnet only');
+const SONNET_ROW = perModel('Sonnet').id;
+/** a moment, not the time of day of some place: without its zone it would be read as the time of this PC */
+const MOMENT = /^\d{4}-\d\d-\d\dT.+(?:Z|[+-]\d\d:?\d\d)$/;
 
 /**
  * The windows in the answer, or why there are none (`reason`):
@@ -78,7 +83,7 @@ export function parsePlanAnswer(stdout: string): UsageRunParse {
   const add = (v: unknown, head: WindowHead): boolean => {
     if (v === undefined || v === null) return true; // no such window now
     const { utilization, resets_at: at } = obj(v) ?? {};
-    const resetsAt = at === null ? null : typeof at === 'string' && /^\d{4}-\d\d-\d\dT/.test(at) ? Date.parse(at) : NaN;
+    const resetsAt = at === null ? null : typeof at === 'string' && MOMENT.test(at) ? Date.parse(at) : NaN;
     if (Number.isNaN(resetsAt)) return false;
     if (utilization === null) {
       unclean ??= { reason: 'window_without_percent', keyword: head.id.slice(0, 20) };
@@ -90,23 +95,28 @@ export function parsePlanAnswer(stdout: string): UsageRunParse {
   };
   const scoped = limits.model_scoped ?? [];
   const asExpected = add(limits.five_hour, FIVE_HOUR) && add(limits.seven_day, SEVEN_DAY)
-    && add(limits.seven_day_opus, perModel('Opus')) && add(limits.seven_day_sonnet, perModel('Sonnet only'))
+    && add(limits.seven_day_opus, perModel('Opus')) && add(limits.seven_day_sonnet, SONNET)
     && Array.isArray(scoped) && scoped.every((v) => { const name = obj(v)?.display_name; return typeof name === 'string' && !!name.trim() && add(v, perModel(name.trim())); });
   if (!asExpected) return none('shape');
 
   // the rows say the same once more: two different percents for one window, and one of them is not what it is taken for
+  const confirmed = new Set<UsageWindow>();
   for (const v of rows) {
     const row = obj(v);
     const percent = row?.percent;
     if (!row || typeof percent !== 'number') return none('shape');
     const model = obj(obj(row.scope)?.model)?.display_name;
     const id = row.kind === 'session' ? FIVE_HOUR.id : row.kind === 'weekly_all' ? SEVEN_DAY.id : typeof model === 'string' ? perModel(model).id : null;
-    const w = windows.find((x) => x.id === id);
+    const w = windows.find((x) => x.id === id) ?? (id === SONNET_ROW ? windows.find((x) => x.id === SONNET.id) : undefined);
     if (w ? Math.abs((w.usedPercent ?? 0) - Math.min(100, percent)) > 1 : id === FIVE_HOUR.id || id === SEVEN_DAY.id) return none('shape');
+    if (w) confirmed.add(w);
     // a limit that is not shown, and full: an account that stands still can stand because of it
     if (!w && percent >= 100) unclean ??= { reason: 'unknown_limit', keyword: String(row.kind).slice(0, 20) };
   }
   if (!windows.length) return none('no_windows');
+  // a number without its row can be anything, say a fraction. The two of all models always need theirs; those of single
+  // models are of the same kind as they are, so one row is enough there
+  if (!confirmed.size || windows.some((w) => !w.model && !confirmed.has(w))) return none('shape');
   return { ok: true, forwarded: false, windows, reason: null, complete: unclean === null, unclean };
 }
 
@@ -116,59 +126,81 @@ export const cliKey = (cli: Cli): string => `${cli.path}|${cli.version}`;
 
 interface GaveUp extends Cli { reason: string; at: number }
 
-/** After so many tries in a row without an answer it is not asked again ... */
+/** After so many tries in a row without an answer a seat is not asked again (one bad moment is one try on every seat) ... */
 const MISSES = 3;
 /** ... for this long, or until there is another version: it can have been the PC and not the program. */
 const AGAIN_MS = 24 * 3600_000;
-/** These two are the answer of the program itself: only another version is asked again. */
+/** These two are the answer of the program itself, on every seat: only another version is asked again. A turn of the model costs. */
 const FINAL = new Set(['unsupported', 'model_turn']);
-/** These say nothing about the program, only about the account or the connection. */
+/** These say nothing about the program, only about the account or the connection: an answer, but without numbers. */
 const NOT_THE_PROGRAM = new Set(['no_plan_limits', 'no_windows', 'not_current']);
+/** stands for all seats where a seat is named */
+const EVERY = '*';
 
 /** Remembers, also over a restart, which Claude Code does not answer the request: a check must not begin with a try in vain every time. */
 export class PlanSupport {
   file: string;
   now: () => number;
   log: (level: 'info', msg: string, data?: unknown) => void;
-  gaveUp: GaveUp | null;
-  /** the one that was asked last: did it ever answer, and how often in a row it did not */
-  last = { key: '', answered: false, misses: 0 };
+  /** by seat, or EVERY */
+  gaveUp = new Map<string, GaveUp>();
+  /** the Claude Code that was asked last: did it ever answer, and by seat how often in a row it did not */
+  last = { key: '', answered: false, misses: new Map<string, number>() };
 
   constructor(dataDir: string, now: () => number, log: PlanSupport['log']) {
     this.file = path.join(dataDir, 'claude-plan-usage.json');
     this.now = now;
     this.log = log;
-    const g = obj(obj(readJson<unknown>(this.file, null))?.gaveUp);
-    this.gaveUp = g && typeof g.path === 'string' && typeof g.version === 'string' && typeof g.reason === 'string' && typeof g.at === 'number' ? (g as unknown as GaveUp) : null;
+    for (const [seat, v] of Object.entries(obj(obj(readJson<unknown>(this.file, null))?.gaveUp) ?? {})) {
+      const g = obj(v);
+      if (g && typeof g.path === 'string' && typeof g.version === 'string' && typeof g.reason === 'string' && typeof g.at === 'number') this.gaveUp.set(seat, g as unknown as GaveUp);
+    }
+  }
+
+  private save(): void {
+    try { writeJsonAtomic(this.file, { version: 1, gaveUp: Object.fromEntries(this.gaveUp) }); } catch { /* known until AI-Shift ends */ }
   }
 
   private of(cli: Cli): PlanSupport['last'] {
-    if (this.last.key !== cliKey(cli)) this.last = { key: cliKey(cli), answered: false, misses: 0 };
+    if (this.last.key !== cliKey(cli)) this.last = { key: cliKey(cli), answered: false, misses: new Map() };
     return this.last;
   }
 
-  /** Is it worth asking this one? */
-  worthAsking(cli: Cli): boolean {
-    const g = this.gaveUp;
-    return !g || cliKey(g) !== cliKey(cli) || (!FINAL.has(g.reason) && this.now() - g.at >= AGAIN_MS);
+  /** Is it worth asking this one on this seat? */
+  worthAsking(cli: Cli, seat: string): boolean {
+    return ![EVERY, seat].some((k) => {
+      const g = this.gaveUp.get(k);
+      // a time that lies ahead was written while the clock of the PC was wrong: it must not hold until then
+      return g && cliKey(g) === cliKey(cli) && (FINAL.has(g.reason) || Math.abs(this.now() - g.at) < AGAIN_MS);
+    });
   }
 
-  answered(cli: Cli): void {
+  answered(cli: Cli, seat: string): void {
     const l = this.of(cli);
     if (!l.answered) this.log('info', 'plan limits: Claude Code gives them directly, without `/usage`', { version: cli.version });
     l.answered = true;
-    l.misses = 0;
+    l.misses.delete(seat);
   }
 
-  missed(cli: Cli, reason: string): void {
-    if (NOT_THE_PROGRAM.has(reason)) return;
+  missed(cli: Cli, seat: string, reason: string): void {
     const l = this.of(cli);
-    if (reason === 'timeout' && l.answered) return; // it can do it, only the PC or the network was slow
-    l.misses++;
-    if (!FINAL.has(reason) && l.misses < MISSES) return;
-    l.misses = 0;
-    this.gaveUp = { path: cli.path, version: cli.version, reason, at: this.now() };
-    this.log('info', 'plan limits: this Claude Code does not give them directly, `/usage` is used', { version: cli.version, reason });
-    try { writeJsonAtomic(this.file, { version: 1, gaveUp: this.gaveUp }); } catch { /* known until AI-Shift ends */ }
+    if (NOT_THE_PROGRAM.has(reason)) { l.misses.delete(seat); return; }
+    const final = FINAL.has(reason);
+    if (!final) {
+      if (reason === 'timeout' && l.answered) return; // it can do it, only the PC or the network was slow
+      const misses = (l.misses.get(seat) ?? 0) + 1;
+      l.misses.set(seat, misses);
+      if (misses < MISSES) return;
+      l.misses.delete(seat);
+    }
+    this.gaveUp.set(final ? EVERY : seat, { path: cli.path, version: cli.version, reason, at: this.now() });
+    this.log('info', 'plan limits: this Claude Code does not give them directly, `/usage` is used', { ...(final ? {} : { seat }), version: cli.version, reason });
+    this.save();
+  }
+
+  /** What was found out on this seat goes with it. */
+  forget(seat: string): void {
+    this.last.misses.delete(seat);
+    if (this.gaveUp.delete(seat)) this.save();
   }
 }

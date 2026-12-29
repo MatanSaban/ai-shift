@@ -726,6 +726,40 @@ test('update, row 9: "Update and restart" and "Cancel" by turns ask for the inst
   assert.equal(r.started.length, 0);
 });
 
+test('update, row 9: the pauses of "Check now" and of "Update and restart" end each for itself', async (t) => {
+  const feed = await feedServer(t);
+  publish(feed);
+  feed.files.set(installerPath('0.1.2'), (res) => { res.writeHead(200, { 'content-length': installer.length }); res.write(installer.subarray(0, 100_000)); });
+  const r = rig(t, { source: sourceOf(feed), request: nodeTransport });
+  const pauses = (): boolean[] => [r.state().checkPause, r.state().installPause];
+  const asked = (): number => feed.asked.length;
+  const check = async (): Promise<void> => {
+    r.updater.act('check');
+    await until('the offer', () => r.state().phase === 'available');
+  };
+  await check();
+  await r.clock.pass(CLICK_PAUSE_MS / 2);
+  r.updater.act('install');
+  await until('some of it', () => r.state().percent > 0);
+  r.updater.act('cancel');
+  await until('the end', () => r.state().phase === 'available');
+  assert.deepEqual(pauses(), [true, true]);
+  await r.clock.pass(CLICK_PAUSE_MS / 2);
+  assert.deepEqual(pauses(), [false, true], 'the one of the check is over, the one of the installer is not');
+  let before = asked();
+  r.updater.act('install');
+  await rest();
+  assert.deepEqual([asked(), r.state().phase], [before, 'available']);
+  await check();
+  assert.ok(asked() > before);
+  await r.clock.pass(CLICK_PAUSE_MS / 2);
+  assert.deepEqual(pauses(), [true, false], 'and the other way round');
+  before = asked();
+  r.updater.act('check');
+  await rest();
+  assert.deepEqual([asked(), r.state().phase], [before, 'available']);
+});
+
 test('update, row 12: the installer waits for a move that runs or counts down, not for one that waits for the user', async (t) => {
   const feed = await feedServer(t);
   publish(feed);

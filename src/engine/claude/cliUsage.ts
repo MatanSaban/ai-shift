@@ -30,7 +30,7 @@ export const USAGE_TIMEOUT_MS = 300_000;
  * without a pause. The refresh button runs it all the same.
  */
 export const USAGE_BACKOFF_MS = [20 * 60_000, 40 * 60_000, 60 * 60_000];
-/** So many checks in a row are left without numbers because Claude Code has only old ones; then `/usage` is asked again (half an hour: the numbers shown are marked as old by then). */
+/** So many checks in a row are left without numbers because Claude Code has only old ones, or gets no answer; then `/usage` is asked again (half an hour: the numbers shown are marked as old by then). */
 export const NOT_CURRENT_HOLDS = 3;
 /** Claude Code does not ask the server again while its last numbers are younger than this, it gives those (seen with 2.1.357). */
 export const CLI_NUMBERS_MAX_AGE_MS = 60_000;
@@ -155,7 +155,7 @@ export interface CliUsageSeat {
 export interface CliUsageState {
   windows: UsageWindow[];
   dataAt: number | null;      // when the numbers were read (epoch ms)
-  /** when the run that produced `dataAt` started (null for a restored snapshot) */
+  /** when the run that produced `dataAt` started: the numbers are hardly older. 0 = they can be of any age (they lift no limit stop); null for a restored snapshot */
   dataStartedAt?: number | null;
   /** the run's usage block was fully understood (usageTextClean); false / absent for a restored snapshot */
   complete?: boolean;
@@ -166,7 +166,7 @@ export interface CliUsageState {
   /** `/usage` runs in a row that took too long, and until when it is not run again because of that */
   tooLong?: number;
   notBefore?: number;
-  /** the Claude Code (cliKey) that has given current numbers of this seat directly, and the checks in a row since then in which it had only old ones */
+  /** the Claude Code (cliKey) that has given current numbers of this seat directly, and the checks in a row since then in which it had only old ones, or got no answer in time */
   direct?: string;
   held?: number;
 }
@@ -242,6 +242,7 @@ export class CliUsagePoller {
   forget(key: string): void {
     this.state.delete(key);
     this.asked.delete(key);
+    this.plan.forget(key);
     this.queue = this.queue.filter((k) => k !== key);
     this.persist();
   }
@@ -339,29 +340,36 @@ export class CliUsagePoller {
       ensureDir(cwd);
       let r: ProbeResult | null = null;
       let parsed: UsageRunParse | null = null;
-      if (this.plan.worthAsking(cli)) {
+      let begun = started;
+      if (this.plan.worthAsking(cli, seat.key)) {
         r = await run(PLAN_ARGS, PLAN_TIMEOUT_MS, PLAN_INPUT);
         if (this.stopped) return; // the run was ended with the app
         if (!r || r.notRun) return nothingRan();
         const answer = parsePlanAnswer(r.stdout);
         if (answer.ok && r.code === 0) {
           parsed = answer;
-          this.plan.answered(cli);
+          this.plan.answered(cli, seat.key);
           prev.direct = cliKey(cli);
           prev.held = 0;
         } else {
-          const reason = r.timedOut ? 'timeout' : r.code !== 0 && (answer.ok || answer.reason === 'no_answer') ? `exit ${r.code}` : answer.reason ?? 'shape';
+          // a turn of the model counts also in a run that was cut off: it costs, and may not happen a second time
+          const reason = answer.forwarded ? 'model_turn' : r.timedOut ? 'timeout' : r.code !== 0 && (answer.ok || answer.reason === 'no_answer') ? `exit ${r.code}` : answer.reason ?? 'shape';
           this.opts.log('info', 'cli_usage: no plan limits from the short request', { seat: seat.key, reason });
-          this.plan.missed(cli, reason);
-          // `/usage` would print the same old numbers as if they were new (after its long work); that this
-          // Claude Code marks them on this seat is known only when it has given current ones before. Not for ever: the
-          // server can also have stopped sending what marks them, and then `/usage` is all there is
-          if (reason === 'not_current' && prev.direct === cliKey(cli) && !asked) {
-            prev.held = (prev.held ?? 0) + 1;
-            if (prev.held >= NOT_CURRENT_HOLDS) prev.direct = undefined;
-            prev.error = 'not_current';
-            this.opts.onUpdate();
-            return;
+          this.plan.missed(cli, seat.key, reason);
+          // The server was not reached, or did not say so. `/usage` prints the last numbers then as if they were new (after
+          // its long work): they can be from before a limit stop, so they are shown, but never lift one
+          if (reason === 'not_current' || reason === 'timeout') {
+            begun = 0;
+            // they do not take the place of current ones either; that this Claude Code gives those on this seat is known
+            // only when it has done so before. Not for ever: the server can also have stopped sending what marks them,
+            // and then `/usage` is all there is
+            if (prev.direct === cliKey(cli) && !asked) {
+              prev.held = (prev.held ?? 0) + 1;
+              if (prev.held >= NOT_CURRENT_HOLDS) prev.direct = undefined;
+              prev.error = reason;
+              this.opts.onUpdate();
+              return;
+            }
           }
         }
       }
@@ -377,6 +385,7 @@ export class CliUsagePoller {
         if (!r || r.notRun) return nothingRan();
         parsed = parseUsageJson(r.stdout, this.opts.now());
         prev.tooLong = r.timedOut ? (prev.tooLong ?? 0) + 1 : 0;
+        prev.notBefore = 0;
         if (prev.tooLong) {
           const wait = USAGE_BACKOFF_MS[Math.min(prev.tooLong, USAGE_BACKOFF_MS.length) - 1];
           prev.notBefore = started + wait;
@@ -401,7 +410,7 @@ export class CliUsagePoller {
       } else if (parsed.ok) {
         prev.windows = parsed.windows;
         prev.dataAt = this.opts.now();
-        prev.dataStartedAt = started;
+        prev.dataStartedAt = begun;
         prev.complete = parsed.complete === true;
         // once per run (never per rebuild): why this reading cannot lift a stop by absence
         if (parsed.unclean) this.opts.log('info', 'cli_usage reading not clean', { seat: seat.key, reason: parsed.unclean.reason, keyword: parsed.unclean.keyword });

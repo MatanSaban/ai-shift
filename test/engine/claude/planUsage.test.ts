@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ProviderContext } from '../../../src/shared/contract.ts';
+import { deriveHealth } from '../../../src/engine/health.ts';
 import { createClaudeProvider } from '../../../src/engine/claude/index.ts';
 import { CliUsagePoller, NOT_CURRENT_HOLDS, parseUsageText, USAGE_ARGS, USAGE_BACKOFF_MS, USAGE_TIMEOUT_MS } from '../../../src/engine/claude/cliUsage.ts';
 import { parsePlanAnswer, PLAN_ARGS, PLAN_INPUT, PLAN_TIMEOUT_MS } from '../../../src/engine/claude/planUsage.ts';
@@ -40,6 +41,7 @@ Current week (all models): 10% used · day 1 of 7 · resets Jan 4, 2027, 9pm (As
 Current week (Fable): 17% used · resets Jan 4, 2027, 9pm (Asia/Jerusalem)`;
 const USAGE_ANSWER: ProbeResult = { code: 0, stdout: JSON.stringify({ num_turns: 0, total_cost_usd: 0, local_command: 'usage', result: USAGE_TEXT }), stderr: '', timedOut: false };
 const CUT_OFF: ProbeResult = { code: null, stdout: '', stderr: '', timedOut: true };
+const SONNET_ROW = (percent: number) => ({ kind: 'weekly_scoped', percent, resets_at: RESET, scope: { model: { display_name: 'Sonnet' } } });
 const parse = (limits: unknown, body?: Record<string, unknown>) => parsePlanAnswer(planAnswer(limits, body).stdout);
 
 // ---- the answer ---------------------------------------------------------------------------
@@ -92,9 +94,16 @@ test('an answer that is not as expected is none: never a crash, never a number f
     'a percent as text': week({ utilization: '10' }), 'no percent': week({ utilization: undefined }), 'below zero': week({ utilization: -1 }),
     'a fraction, while the row has a percent': week({ utilization: 0.1 }), 'another number than the row': week({ utilization: 12 }),
     'a reset that is no date': week({ resets_at: 'Jan 4, 9pm' }), 'a reset as a number': week({ resets_at: Date.UTC(2026, 11, 28, 19) / 1000 }), 'a date that does not exist': week({ resets_at: '2027-99-99T00:00:00Z' }), 'no reset at all': week({ resets_at: undefined }),
-    'a window that is a list': { ...REAL, seven_day: [] }, 'a row of the week without its window': { ...REAL, seven_day: null },
+    'a reset without a time zone': week({ resets_at: '2027-01-04T19:00:00' }),
+    'a window that is a list': { ...REAL, seven_day: [] }, 'a row of the week without its window': { ...REAL, seven_day: null }, 'a row of the session without its window': { ...REAL, limits: [...REAL.limits, { kind: 'session', percent: 5 }] },
+    'a row of a model that says another number': { ...REAL, limits: [REAL.limits[0], { ...REAL.limits[1], percent: 50 }] },
+    'the same for Sonnet, whose row has a shorter name': { ...REAL, seven_day_sonnet: { utilization: 3, resets_at: RESET }, limits: [...REAL.limits, SONNET_ROW(50)] },
+    'a fraction, and no rows': { ...week({ utilization: 0.97 }), limits: [], model_scoped: [] }, 'a fraction for a model, and no rows': { limits: [], model_scoped: [{ ...REAL.model_scoped[0], utilization: 0.97 }] },
+    'the week without its row': { ...REAL, limits: [REAL.limits[1]] }, 'the session without its row': { ...REAL, five_hour: { utilization: 3, resets_at: RESET } },
     'models of another form': { ...REAL, model_scoped: { Fable: 17 } }, 'a model without a name': { ...REAL, model_scoped: [{ utilization: 17, resets_at: RESET }] },
   })) assert.deepEqual([parse(limits).reason, parse(limits).windows], ['shape', []], what);
+  // the zone can be written in another way
+  for (const at of ['2027-01-04T19:00:00Z', '2027-01-04T19:00:00.000000+00:00', '2027-01-04T21:00:00+02:00', '2027-01-04T14:00:00-0500']) assert.equal(parse(week({ resets_at: at })).windows[0]?.resetsAt, RESET_AT, at);
 });
 
 test('a reading that leaves something open is not clean: it cannot lift a stop by what is missing in it', () => {
@@ -103,22 +112,25 @@ test('a reading that leaves something open is not clean: it cannot lift a stop b
   const row = (percent: number) => parse({ ...REAL, limits: [...REAL.limits, { kind: 'weekly_scoped', percent, resets_at: RESET, scope: { surface: { display_name: 'Cowork' } } }] });
   assert.deepEqual([row(100).ok, row(100).complete, row(100).unclean], [true, false, { reason: 'unknown_limit', keyword: 'weekly_scoped' }], 'a full limit that is not shown');
   assert.deepEqual([row(40).ok, row(40).complete], [true, true], 'one that is not full stops nobody');
+  const sonnet = parse({ ...REAL, seven_day_sonnet: { utilization: 100, resets_at: RESET }, limits: [...REAL.limits, SONNET_ROW(100)] });
+  assert.deepEqual([sonnet.windows.map((w) => w.id), sonnet.complete], [['seven_day', 'seven_day_sonnet_only', 'seven_day_fable'], true], 'the full row is the one of the window that is shown');
 });
 
 // ---- the poller ---------------------------------------------------------------------------
 
-/** A poller on a clock of its own; `cli.plan` and `cli.usage` = what Claude Code says next. */
+/** A poller on a clock of its own; `cli.plan` and `cli.usage` = what Claude Code says next, `only` = what it says to the short request on one seat. */
 function poller(o: { seats?: string[]; dataDir?: string; now?: number; cli?: { path: string; version: string } } = {}) {
   const dataDir = o.dataDir ?? tempDir('shift-plan-');
   const clock = { now: o.now ?? NOW };
   const cli = { path: 'claude.exe', version: '2.1.357', ...o.cli, plan: planAnswer(REAL) as ProbeResult | Error, usage: USAGE_ANSWER };
   const runs: Array<{ what: 'plan' | 'usage'; seat: string; args: string[]; opts: Parameters<ProbeRunner>[2] }> = [];
   const during: { plan?: () => void } = {};
+  const only: Record<string, ProbeResult> = {};
   const probe: ProbeRunner = async (_file, args, opts) => {
     const what = isPlanRequest(args) ? 'plan' as const : 'usage' as const;
     runs.push({ what, seat: opts.env.CLAUDE_CONFIG_DIR, args, opts });
     if (what === 'plan') during.plan?.();
-    const r = cli[what];
+    const r = (what === 'plan' && only[path.win32.basename(opts.env.CLAUDE_CONFIG_DIR)]) || cli[what];
     if (r instanceof Error) throw r;
     return r;
   };
@@ -135,7 +147,7 @@ function poller(o: { seats?: string[]; dataDir?: string; now?: number; cli?: { p
   const check = async (ms = 10 * MIN): Promise<string> => { clock.now += ms; const n = runs.length; p.tick(); await settle(); return runs.slice(n).map((r) => r.what).join(' '); };
   /** the user presses the refresh button */
   const refresh = async (ms = MIN): Promise<string> => { clock.now += ms; const n = runs.length; p.request('a'); await settle(); return runs.slice(n).map((r) => r.what).join(' '); };
-  return { p, dataDir, clock, cli, runs, during, logs, seats, check, refresh, said: (text: string) => logs.filter((l) => l.msg.includes(text)) };
+  return { p, dataDir, clock, cli, only, runs, during, logs, seats, check, refresh, said: (text: string) => logs.filter((l) => l.msg.includes(text)) };
 }
 
 test('the short request comes first, and when it answers, `/usage` does not run', async () => {
@@ -172,6 +184,8 @@ test('whatever goes wrong with the short request, `/usage` runs in the same chec
     assert.deepEqual([s.runs[1].opts.timeoutMs, s.runs[1].opts.input], [USAGE_TIMEOUT_MS, undefined]);
     assert.deepEqual([s.p.get('a')!.windows, s.p.get('a')!.error], [parseUsageText(USAGE_TEXT, NOW), null], reason);
     assert.deepEqual(s.said('no plan limits').map((l) => l.data.reason), [reason]);
+    // no word from the server: what `/usage` prints then can be of any age
+    assert.equal(s.p.get('a')!.dataStartedAt, reason === 'timeout' || reason === 'not_current' ? 0 : NOW, reason);
   }
 });
 
@@ -207,7 +221,7 @@ test('old numbers hold a seat for three checks in a row, then `/usage` is asked 
   assert.deepEqual(await next(3), ['plan', 'plan', 'plan']);
   assert.equal(s.p.get('a')!.dataAt, dataAt);
   assert.deepEqual(await next(3), ['plan usage', 'plan usage', 'plan usage'], 'the server may have stopped sending the rows');
-  assert.deepEqual([s.p.get('a')!.dataAt, s.p.get('a')!.error], [s.clock.now, null]);
+  assert.deepEqual([s.p.get('a')!.dataAt, s.p.get('a')!.dataStartedAt, s.p.get('a')!.error], [s.clock.now, 0, null], 'shown, but nobody knows how old they are');
   // the usual pauses count there too
   s.cli.usage = CUT_OFF;
   assert.deepEqual(await next(3), ['plan usage', 'plan', 'plan usage']);
@@ -225,8 +239,22 @@ test('the refresh button gets past old numbers: `/usage` runs, for this one time
   s.cli.plan = planAnswer(OLD_NUMBERS);
   assert.equal(await s.check(), 'plan');
   assert.equal(await s.refresh(), 'plan usage');
-  assert.deepEqual([s.p.get('a')!.dataAt, s.p.get('a')!.error], [s.clock.now, null]);
+  assert.deepEqual([s.p.get('a')!.dataAt, s.p.get('a')!.dataStartedAt, s.p.get('a')!.error], [s.clock.now, 0, null]);
   assert.equal(await s.check(), 'plan', 'the next check by itself does not');
+});
+
+test('a server that does not answer is like no connection: the numbers stay, and `/usage` runs after three such checks', async () => {
+  const s = poller();
+  await s.check(0);
+  const { windows, dataAt } = s.p.get('a')!;
+  s.cli.plan = CUT_OFF;
+  assert.deepEqual([await s.check(), await s.check()], ['plan', 'plan']);
+  s.cli.plan = planAnswer(OLD_NUMBERS);
+  assert.equal(await s.check(), 'plan', 'the third of either kind');
+  assert.deepEqual([s.p.get('a')!.windows, s.p.get('a')!.dataAt], [windows, dataAt]);
+  s.cli.plan = CUT_OFF;
+  assert.equal(await s.check(), 'plan usage');
+  assert.deepEqual([s.p.get('a')!.dataAt, s.p.get('a')!.dataStartedAt], [s.clock.now, 0]);
 });
 
 test('a start without a connection: no current answer is known yet, so `/usage` runs as it always did, also over the saved numbers', async () => {
@@ -264,6 +292,7 @@ test('one that only failed is given up after three tries in a row, for a day', a
     s.cli.plan = answer;
     assert.deepEqual([await s.check(0), await s.check(), await s.check(), await s.check()], ['plan usage', 'plan usage', 'plan usage', 'usage'], reason);
     assert.deepEqual(s.said('does not give them directly').map((l) => l.data.reason), [reason]);
+    assert.equal(await poller({ dataDir: s.dataDir, now: s.clock.now }).check(0), 'usage', 'also after a restart');
     assert.equal(await s.check(DAY - 21 * MIN), 'usage');
     s.cli.plan = planAnswer(REAL);
     assert.equal(await s.check(), 'usage');
@@ -272,20 +301,77 @@ test('one that only failed is given up after three tries in a row, for a day', a
   }
   // an answer in between: not in a row
   const s = poller();
-  for (const answer of [planAnswer([]), planAnswer([]), planAnswer(REAL), planAnswer([]), planAnswer([])]) { s.cli.plan = answer; await s.check(); }
-  assert.equal(s.said('does not give them directly').length, 0);
+  const withoutNumbers = [planAnswer(OLD_NUMBERS), planAnswer(null, { rate_limits_available: false }), planAnswer({ limits: [], model_scoped: [] })];
+  for (const between of [planAnswer(REAL), ...withoutNumbers]) {
+    for (const answer of [planAnswer([]), planAnswer([]), between, planAnswer([]), planAnswer([]), between]) { s.cli.plan = answer; await s.check(); }
+    assert.equal(s.said('does not give them directly').length, 0);
+  }
+  // an account without such limits, or without a window now: the program is not to blame, however often
+  for (const answer of withoutNumbers.slice(1)) {
+    const q = poller();
+    q.cli.plan = answer;
+    for (let i = 0; i < 5; i++) assert.equal(await q.check(), 'plan usage');
+    assert.equal(q.said('does not give them directly').length, 0);
+  }
+});
+
+test('each seat counts for itself: one bad moment for three seats is one try, and a seat that fails takes nothing from the others', async () => {
+  const s = poller({ seats: ['a', 'b', 'c'] });
+  s.cli.plan = CUT_OFF;
+  assert.equal(await s.check(0), 'plan usage plan usage plan usage');
+  s.cli.plan = planAnswer(REAL);
+  assert.equal(await s.check(), 'plan plan plan');
+  assert.equal(await poller({ seats: ['a', 'b', 'c'], dataDir: s.dataDir, now: s.clock.now }).check(0), 'plan plan plan', 'nor after a restart');
+  // the answers of the others in between do not help the seat that gets none
+  s.only.b = planAnswer([]);
+  for (let i = 0; i < 3; i++) assert.equal(await s.check(), 'plan plan usage plan');
+  assert.equal(await s.check(), 'plan usage plan');
+  assert.deepEqual(s.said('does not give them directly').map((l) => l.data), [{ seat: 'b', version: '2.1.357', reason: 'shape' }]);
+  const later = poller({ seats: ['a', 'b', 'c'], dataDir: s.dataDir, now: s.clock.now });
+  assert.equal(await later.check(0), 'plan usage plan');
+  // a new sign-in on that seat starts from nothing, also after the next restart
+  later.p.forget('b');
+  assert.equal(await poller({ seats: ['b'], dataDir: s.dataDir, now: s.clock.now }).check(0), 'plan');
+  assert.equal(await later.check(), 'plan plan plan');
+});
+
+test('a turn of the model is the end of the request for this Claude Code, on every seat and also when the run was cut off: it costs', async () => {
+  const turn = '{"type":"assistant","message":{}}\n';
+  for (const [what, answer] of Object.entries({ 'a whole run': { ...planAnswer(REAL), stdout: turn + planAnswer(REAL).stdout }, 'cut off': { ...CUT_OFF, stdout: turn } })) {
+    const s = poller({ seats: ['a', 'b'] });
+    await s.check(0); // it has answered before
+    s.cli.plan = answer;
+    assert.equal(await s.check(), 'plan usage usage', what);
+    for (let i = 0; i < 3; i++) assert.equal(await s.check(), 'usage usage', what);
+    assert.deepEqual(s.said('does not give them directly').map((l) => l.data), [{ version: '2.1.357', reason: 'model_turn' }]);
+    const later = poller({ dataDir: s.dataDir, now: s.clock.now + 30 * DAY });
+    assert.equal(await later.check(0), 'usage', `${what}: remembered, however long ago`);
+    later.cli.version = '2.1.358';
+    assert.equal(await later.check(), 'plan');
+  }
+});
+
+test('a time in the memory that lies ahead does not hold the request back until then: the clock of the PC was wrong', async () => {
+  const start = (seat: string, reason: string, at: number) => {
+    const dataDir = tempDir('shift-plan-');
+    fs.writeFileSync(path.join(dataDir, 'claude-plan-usage.json'), JSON.stringify({ version: 1, gaveUp: { [seat]: { path: 'claude.exe', version: '2.1.357', reason, at } } }));
+    return poller({ dataDir }).check(0);
+  };
+  assert.equal(await start('a', 'timeout', NOW - 60 * MIN), 'usage');
+  assert.equal(await start('a', 'timeout', NOW + 30 * DAY), 'plan');
+  assert.equal(await start('*', 'unsupported', NOW + 30 * DAY), 'usage', 'this one holds at any time');
 });
 
 test('one that has answered is not given up because the PC or the network is slow', async () => {
   const s = poller();
   await s.check(0);
   s.cli.plan = CUT_OFF;
-  for (let i = 0; i < 6; i++) assert.equal(await s.check(), 'plan usage');
+  for (let i = 0; i < 9; i++) assert.equal(await s.check(), i < NOT_CURRENT_HOLDS ? 'plan' : 'plan usage');
   assert.equal(s.said('does not give them directly').length, 0);
 });
 
 test('a damaged memory file, or one that cannot be written, does no harm', async () => {
-  for (const text of ['null', '[]', '{"gaveUp":7}', '{"gaveUp":{"path":"claude.exe"}}', '{broken']) {
+  for (const text of ['null', '[]', '{"gaveUp":7}', '{"gaveUp":{"path":"claude.exe"}}', '{"gaveUp":{"*":7,"a":{"path":"claude.exe"}}}', '{broken']) {
     const dataDir = tempDir('shift-plan-');
     fs.writeFileSync(path.join(dataDir, 'claude-plan-usage.json'), text);
     assert.equal(await poller({ dataDir }).check(0), 'plan', text);
@@ -334,12 +420,13 @@ test('a `/usage` run that took too long: the numbers stay, and it is left out fo
   // the user asks: at once, and only for this one run
   assert.equal(await s.refresh(), 'usage');
   assert.equal(await next(1), '-');
-  // it ends by itself again: the usual pace, and the count begins anew
+  // it ends by itself again: the usual pace from the next check on, and the count begins anew
   s.cli.usage = USAGE_ANSWER;
   assert.equal(await s.refresh(), 'usage');
   assert.deepEqual([s.p.get('a')!.dataAt, s.p.get('a')!.error], [s.clock.now, null]);
-  s.clock.now += 60 * MIN;
-  assert.equal(await next(2), 'usage usage');
+  assert.equal(await next(1), 'usage');
+  assert.deepEqual([s.p.get('a')!.dataAt, s.p.get('a')!.error], [s.clock.now, null]);
+  assert.equal(await next(1), 'usage');
   s.cli.usage = CUT_OFF;
   assert.equal(await next(3), 'usage - usage');
   assert.deepEqual(s.said('took too long').at(-2)!.data.inARow, 1);
@@ -347,10 +434,9 @@ test('a `/usage` run that took too long: the numbers stay, and it is left out fo
 
 test('while `/usage` is left out, the short request goes on at the usual pace', async () => {
   const s = poller();
-  await s.check(0);
   s.cli.plan = CUT_OFF;
   s.cli.usage = CUT_OFF;
-  assert.deepEqual([await s.check(), await s.check()], ['plan usage', 'plan']);
+  assert.deepEqual([await s.check(0), await s.check()], ['plan usage', 'plan']);
   s.cli.plan = planAnswer(REAL);
   assert.equal(await s.check(), 'plan');
   assert.deepEqual([s.p.get('a')!.dataAt, s.p.get('a')!.error], [s.clock.now, null]);
@@ -430,4 +516,46 @@ test('provider: the numbers of the short request are shown like those of `/usage
   assert.equal(acc().tasks.find((x) => x.id === TASK_STOPPED)!.limit!.supersededAt, NOW);
   const ran = fx.probeCalls.filter((c) => c.args[0] === '-p');
   assert.ok(ran.length > 0 && ran.every((c) => isPlanRequest(c.args) && c.configDir), 'only the short request, on the seat');
+});
+
+test('provider: numbers of an unknown age are shown, but lift no stop: not on the refresh button, and not at a start without a connection', async (t: TestContext) => {
+  const plan = (utilization: number) => ({ five_hour: null, seven_day: { utilization, resets_at: RESET }, limits: [{ kind: 'weekly_all', percent: utilization }], model_scoped: [] });
+  const offline = (({ limits, ...rest }) => rest)(plan(80));
+  for (const what of ['the refresh button', 'a start']) {
+    const root = tempDir('shift-plan-');
+    const fx = buildClaudeFixture(root, NOW, 10 * MIN); // the weekly limit stopped a conversation 10 min ago
+    const clock = { now: what === 'a start' ? NOW : NOW - 15 * MIN };
+    const dataDir = path.join(root, 'shift');
+    signInSeat(seatDirFor(dataDir, ACC_A), ORG_A);
+    fx.usageOverride.plan = what === 'a start' ? offline : plan(80);
+    fx.usageOverride.text = 'Current week (all models): 80% used · resets Jan 4, 2027, 9pm (Asia/Jerusalem)';
+    const ctx: ProviderContext = { dataDir, env: fx.env, now: () => clock.now, log: () => {}, launcher: createRecordingLauncher(), onChange: () => {}, onHandoffUpdate: () => {} };
+    const p = createClaudeProvider(ctx, { probe: fx.probe, trust: fx.trust, homeClaudeDir: fx.homeClaudeDir, watch: false, cliUsage: { enabled: true } });
+    t.after(() => p.stop());
+    const acc = () => p.accounts().find((a) => a.id === `claude:${ACC_A.slice(0, 8)}`)!;
+    const read = async () => { for (let i = 0; i < 300 && !(acc()?.usage.source === 'cli_usage' && acc().usage.dataAt === clock.now); i++) await new Promise((r) => setTimeout(r, 10)); assert.equal(acc().usage.dataAt, clock.now, what); };
+    const ran = () => fx.probeCalls.filter((c) => c.args[0] === '-p').map((c) => (isPlanRequest(c.args) ? 'plan' : 'usage')).join(' ');
+    const lifts = path.join(dataDir, 'claude-limit-lifts.json');
+    await p.start();
+    await p.ready();
+    await read();
+    if (what === 'the refresh button') {
+      assert.equal(ran(), 'plan', '80 %, read before the stop');
+      clock.now = NOW;
+      fx.usageOverride.plan = offline;
+      await p.refresh();
+      await read();
+    }
+    assert.match(ran(), /plan usage$/, what);
+    assert.deepEqual(acc().usage.windows.map((w) => [w.id, w.usedPercent, w.exhausted]), [['seven_day', 100, true]], what);
+    assert.deepEqual([acc().usage.stale, deriveHealth(acc().usage, NOW).health], [false, 'exhausted'], `${what}: no target for a move`);
+    assert.equal(acc().tasks.find((x) => x.id === TASK_STOPPED)!.limit!.supersededAt ?? null, null, what);
+    assert.equal(fs.existsSync(lifts), false, what);
+    // the server is there again, and the plan was renewed: that is a current number, and lifts it
+    clock.now += 10 * MIN;
+    fx.usageOverride.plan = plan(70);
+    await p.refresh();
+    await read();
+    assert.deepEqual([deriveHealth(acc().usage, clock.now).health, fs.existsSync(lifts)], ['ok', true], what);
+  }
 });
