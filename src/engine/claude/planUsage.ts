@@ -130,6 +130,8 @@ interface GaveUp extends Cli { reason: string; at: number }
 const MISSES = 3;
 /** ... for this long, or until there is another version: it can have been the PC and not the program. */
 const AGAIN_MS = 24 * 3600_000;
+/** The same when the last try took too long: most likely that was the network or the PC, and it passes sooner. */
+const AGAIN_AFTER_TIMEOUT_MS = 3600_000;
 /** These two are the answer of the program itself, on every seat: only another version is asked again. A turn of the model costs. */
 const FINAL = new Set(['unsupported', 'model_turn']);
 /** These say nothing about the program, only about the account or the connection: an answer, but without numbers. */
@@ -171,7 +173,7 @@ export class PlanSupport {
     return ![EVERY, seat].some((k) => {
       const g = this.gaveUp.get(k);
       // a time that lies ahead was written while the clock of the PC was wrong: it must not hold until then
-      return g && cliKey(g) === cliKey(cli) && (FINAL.has(g.reason) || Math.abs(this.now() - g.at) < AGAIN_MS);
+      return g && cliKey(g) === cliKey(cli) && (FINAL.has(g.reason) || Math.abs(this.now() - g.at) < (g.reason === 'timeout' ? AGAIN_AFTER_TIMEOUT_MS : AGAIN_MS));
     });
   }
 

@@ -287,7 +287,7 @@ test('a Claude Code that does not know the request is asked once, also over a re
 });
 
 test('one that only failed is given up after three tries in a row, for a day', async () => {
-  for (const [reason, answer] of Object.entries({ no_answer: { code: 0, stdout: '', stderr: '', timedOut: false }, timeout: CUT_OFF, shape: planAnswer([]) })) {
+  for (const [reason, answer] of Object.entries({ no_answer: { code: 0, stdout: '', stderr: '', timedOut: false }, 'exit 1': { code: 1, stdout: '', stderr: '', timedOut: false }, shape: planAnswer([]) })) {
     const s = poller();
     s.cli.plan = answer;
     assert.deepEqual([await s.check(0), await s.check(), await s.check(), await s.check()], ['plan usage', 'plan usage', 'plan usage', 'usage'], reason);
@@ -299,6 +299,14 @@ test('one that only failed is given up after three tries in a row, for a day', a
     assert.equal(await s.check(), 'plan', 'a day later');
     assert.equal(await s.check(), 'plan');
   }
+  // too slow: that passes sooner, so it is only an hour
+  const slow = poller();
+  slow.cli.plan = CUT_OFF;
+  assert.deepEqual([await slow.check(0), await slow.check(), await slow.check(), await slow.check()], ['plan usage', 'plan usage', 'plan usage', 'usage']);
+  assert.deepEqual(slow.said('does not give them directly').map((l) => l.data.reason), ['timeout']);
+  assert.equal(await slow.check(40 * MIN), 'usage', '50 minutes after the last try');
+  slow.cli.plan = planAnswer(REAL);
+  assert.deepEqual([await slow.check(), await slow.check()], ['plan', 'plan'], 'an hour after it');
   // an answer in between: not in a row
   const s = poller();
   const withoutNumbers = [planAnswer(OLD_NUMBERS), planAnswer(null, { rate_limits_available: false }), planAnswer({ limits: [], model_scoped: [] })];
@@ -335,9 +343,26 @@ test('each seat counts for itself: one bad moment for three seats is one try, an
   assert.equal(await later.check(), 'plan plan plan');
 });
 
+test('an answer counts also when the program does not end behind it and is cut off; without a whole answer it was too slow', async () => {
+  const s = poller();
+  await s.check(0);
+  const more = { ...REAL, seven_day: { ...REAL.seven_day, utilization: 95 }, limits: [{ ...REAL.limits[0], percent: 95 }, REAL.limits[1]] };
+  const hung = { ...planAnswer(more), code: null, timedOut: true };
+  s.cli.plan = hung;
+  for (let i = 0; i < 5; i++) assert.equal(await s.check(), 'plan');
+  const a = s.p.get('a')!;
+  assert.deepEqual([a.windows[0].usedPercent, a.dataAt, a.dataStartedAt, a.error], [95, s.clock.now, s.clock.now, null]);
+  // the same behind old numbers, or behind half a line: no current answer
+  for (const stdout of [planAnswer(OLD_NUMBERS).stdout, hung.stdout.slice(0, -20)]) {
+    s.cli.plan = { ...hung, stdout };
+    assert.equal(await s.check(), 'plan');
+    assert.deepEqual([s.p.get('a')!.dataAt! < s.clock.now, s.p.get('a')!.error], [true, 'timeout']);
+  }
+});
+
 test('a turn of the model is the end of the request for this Claude Code, on every seat and also when the run was cut off: it costs', async () => {
   const turn = '{"type":"assistant","message":{}}\n';
-  for (const [what, answer] of Object.entries({ 'a whole run': { ...planAnswer(REAL), stdout: turn + planAnswer(REAL).stdout }, 'cut off': { ...CUT_OFF, stdout: turn } })) {
+  for (const [what, answer] of Object.entries({ 'a whole run': { ...planAnswer(REAL), stdout: turn + planAnswer(REAL).stdout }, 'cut off': { ...CUT_OFF, stdout: turn }, 'cut off behind the answer': { ...CUT_OFF, stdout: planAnswer(REAL).stdout + turn } })) {
     const s = poller({ seats: ['a', 'b'] });
     await s.check(0); // it has answered before
     s.cli.plan = answer;
@@ -357,8 +382,12 @@ test('a time in the memory that lies ahead does not hold the request back until 
     fs.writeFileSync(path.join(dataDir, 'claude-plan-usage.json'), JSON.stringify({ version: 1, gaveUp: { [seat]: { path: 'claude.exe', version: '2.1.357', reason, at } } }));
     return poller({ dataDir }).check(0);
   };
-  assert.equal(await start('a', 'timeout', NOW - 60 * MIN), 'usage');
-  assert.equal(await start('a', 'timeout', NOW + 30 * DAY), 'plan');
+  assert.equal(await start('a', 'shape', NOW - DAY + MIN), 'usage');
+  assert.equal(await start('a', 'shape', NOW - DAY), 'plan');
+  assert.equal(await start('a', 'shape', NOW + 30 * DAY), 'plan');
+  assert.equal(await start('a', 'timeout', NOW - 59 * MIN), 'usage');
+  assert.equal(await start('a', 'timeout', NOW - 60 * MIN), 'plan');
+  assert.equal(await start('a', 'timeout', NOW + 2 * 60 * MIN), 'plan');
   assert.equal(await start('*', 'unsupported', NOW + 30 * DAY), 'usage', 'this one holds at any time');
 });
 

@@ -346,7 +346,8 @@ export class CliUsagePoller {
         if (this.stopped) return; // the run was ended with the app
         if (!r || r.notRun) return nothingRan();
         const answer = parsePlanAnswer(r.stdout);
-        if (answer.ok && r.code === 0) {
+        // a whole answer counts also when the program did not end behind it and was cut off
+        if (answer.ok && (r.code === 0 || r.timedOut)) {
           parsed = answer;
           this.plan.answered(cli, seat.key);
           prev.direct = cliKey(cli);
@@ -404,8 +405,9 @@ export class CliUsagePoller {
         prev.dataStartedAt = null;
         prev.complete = false;
         prev.restored = false;
+        // said once: the seat is asked again at every check
+        if (prev.error !== 'seat.wrong_account') this.opts.log('warn', 'cli_usage numbers do not match the seat account: discarded', { seat: seat.key });
         prev.error = 'seat.wrong_account';
-        this.opts.log('warn', 'cli_usage numbers do not match the seat account: discarded', { seat: seat.key });
         this.persist();
       } else if (parsed.ok) {
         prev.windows = parsed.windows;

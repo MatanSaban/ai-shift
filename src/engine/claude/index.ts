@@ -545,13 +545,24 @@ export function createClaudeProvider(ctx: ProviderContext, opts: ClaudeProviderO
     return smp && ctx.now() - smp.t <= HISTORY_FRESH_MS ? smp : null;
   }
 
-  /** Second identity guard: a seat whose weekly percent is far from the app's own fresh figure is another account. */
-  function contradictsHistory(acc: AccountEntry, windows: UsageWindow[]): boolean {
+  /**
+   * Second identity guard: a seat whose weekly percent is far from the app's own fresh figure is another account.
+   * true = they are close, false = too far apart, null = there is nothing to compare. That is also so when a week ended
+   * between the two: the same account has 80 % before that moment and 1 % after it.
+   */
+  function fitsHistory(acc: AccountEntry, windows: UsageWindow[]): boolean | null {
     const h = freshHistory(acc);
     const w = windows.find((x) => x.id === 'seven_day');
-    if (!h || h.sd === null || !w || w.usedPercent === null) return false;
-    return Math.abs(w.usedPercent - h.sd) > HISTORY_MISMATCH_POINTS;
+    if (!h || h.sd === null || !w || w.usedPercent === null) return null;
+    if (w.resetsAt !== null && (h.t >= w.resetsAt || h.t < w.resetsAt - 7 * DAY)) return null;
+    return Math.abs(w.usedPercent - h.sd) <= HISTORY_MISMATCH_POINTS;
   }
+
+  /**
+   * Seats that gave a reading that did not fit. They are still asked, but nothing of them is shown until a reading does
+   * fit: one that failed, or that there is nothing to compare with, does not clear them.
+   */
+  const strangers = new Set<string>();
 
   function orgMatches(acc: AccountEntry): boolean {
     const st = seatOf(acc).status;
@@ -559,11 +570,9 @@ export function createClaudeProvider(ctx: ProviderContext, opts: ClaudeProviderO
   }
 
   function seatConnected(acc: AccountEntry): boolean {
-    if (!orgMatches(acc)) return false;
+    if (!orgMatches(acc) || strangers.has(acc.id)) return false;
     const cu = cliUsage.get(acc.id);
-    if (cu && cu.error === 'seat.wrong_account') return false;
-    if (cu && cu.windows.length && contradictsHistory(acc, cu.windows)) return false;
-    return true;
+    return !(cu && cu.windows.length && fitsHistory(acc, cu.windows) === false);
   }
 
   function seatState(acc: AccountEntry): AccountState['seat'] {
@@ -761,15 +770,19 @@ export function createClaudeProvider(ctx: ProviderContext, opts: ClaudeProviderO
     rebuild();
   }
 
+  /** Also the ones that the second guard holds back: only another reading can show that it was wrong. */
   function usageSeats(): CliUsageSeat[] {
-    return accounts.filter((a) => seatConnected(a) && !disconnecting.has(a.id)).map((a) => ({ key: a.id, configDir: seatOf(a).configDir }));
+    return accounts.filter((a) => orgMatches(a) && !disconnecting.has(a.id)).map((a) => ({ key: a.id, configDir: seatOf(a).configDir }));
   }
 
   /** Called by the poller before it shows / persists a run: the numbers must belong to this account. */
   function acceptUsage(key: string, windows: UsageWindow[]): boolean {
     const acc = accounts.find((a) => a.id === key);
     if (!acc || !orgMatches(acc)) return false;
-    return !contradictsHistory(acc, windows);
+    const fits = fitsHistory(acc, windows) ?? !strangers.has(key);
+    if (fits) strangers.delete(key);
+    else strangers.add(key);
+    return fits;
   }
 
   // ---- usage -------------------------------------------------------------------------------
@@ -1272,6 +1285,7 @@ export function createClaudeProvider(ctx: ProviderContext, opts: ClaudeProviderO
     if (!repeat) {
       cliUsage.forget(acc.id); // a new sign-in starts from a clean slate
       late.delete(acc.id);
+      strangers.delete(acc.id);
       delete seatData.seats[id8(acc.uuid)];
     }
     ensureDir(dir);
@@ -1312,7 +1326,7 @@ export function createClaudeProvider(ctx: ProviderContext, opts: ClaudeProviderO
       const gone = await deleteSeatFolder(ctx.dataDir, path.basename(dir));
       delete seatData.seats[id8(acc.uuid)];
       repeatSignIns.delete(id8(acc.uuid));
-      for (const known of [linkTrouble, troubleLogged, notChecked, late]) known.delete(acc.id); // it was about the seat that is gone
+      for (const known of [linkTrouble, troubleLogged, notChecked, late, strangers]) known.delete(acc.id); // it was about the seat that is gone
       cliUsage.forget(acc.id);
       try { writeJsonAtomic(seatsFile, seatData); } catch (err) { ctx.log('warn', 'could not save seat state', errText(err)); }
       ctx.log('info', 'claude sign-in deleted', { account: acc.id, files: gone.files, links: gone.links, conversationsKept: gone.conversations.length });
