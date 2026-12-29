@@ -9,6 +9,7 @@ import { orderedAccounts, toastsMaxHeight } from './format.ts';
 import { Bar, Peek, type PanelKind } from './components/Bar.tsx';
 import { AccountPanel } from './components/AccountPanel.tsx';
 import { ActivityPanel } from './components/ActivityPanel.tsx';
+import { SearchPanel } from './components/SearchPanel.tsx';
 import { SettingsPanel } from './components/SettingsPanel.tsx';
 import { AddAccountPanel } from './components/AddAccountPanel.tsx';
 import { WelcomePanel } from './components/WelcomePanel.tsx';
@@ -58,11 +59,11 @@ function usePresence(open: boolean, beforeEnter: () => Promise<void>, frozen: bo
   return { mounted, phase };
 }
 
-type ForcedView = 'peek' | 'bar' | 'account' | 'activity' | 'settings' | 'add' | 'welcome' | null;
+type ForcedView = 'peek' | 'bar' | 'account' | 'search' | 'activity' | 'settings' | 'add' | 'welcome' | null;
 
 function forcedView(): ForcedView {
   const v = params.get('view');
-  return v === 'peek' || v === 'bar' || v === 'account' || v === 'activity' || v === 'settings' || v === 'add' || v === 'welcome' ? v : null;
+  return v === 'peek' || v === 'bar' || v === 'account' || v === 'search' || v === 'activity' || v === 'settings' || v === 'add' || v === 'welcome' ? v : null;
 }
 
 /**
@@ -97,6 +98,7 @@ export function App({ initial, initialUpdate, host }: { initial: AppState; initi
   // ---- UI state ---------------------------------------------------------
   const initialPanel = (): PanelKind | null => {
     if (forced === 'welcome' || (forced === null && host.welcome)) return { kind: 'welcome' };
+    if (forced === 'search') return { kind: 'search' };
     if (forced === 'activity') return { kind: 'activity' };
     if (forced === 'settings') return { kind: 'settings' };
     if (forced === 'add') return { kind: 'add' };
@@ -115,6 +117,9 @@ export function App({ initial, initialUpdate, host }: { initial: AppState; initi
   const [quiet, setQuiet] = useState<Set<string>>(() => new Set());
   // the account name is being edited in the panel header (the window must take the keyboard)
   const [editing, setEditing] = useState(false);
+  // the panel whose search field is in use (the same); another panel starts without the keyboard, the search itself with it
+  const [typingIn, setTypingIn] = useState<PanelKind | null>(panel?.kind === 'search' ? panel : null);
+  const clearSearch = useRef<(() => void) | null>(null);
   // account.add sent, waiting for the new account to appear
   const [addBusy, setAddBusy] = useState(false);
   const pendingAdd = useRef<{ provider: ProviderId; known: Set<string>; notices: Set<string> } | null>(null);
@@ -182,9 +187,12 @@ export function App({ initial, initialUpdate, host }: { initial: AppState; initi
     setPanel(null);
   }, []);
   const closeFromOutside = useCallback(() => setPanel((p) => (p?.kind === 'welcome' && unread.current ? p : null)), []);
+  // Escape empties a search field with text in it, and closes the panel only when there is none
+  const onEscape = useCallback(() => (clearSearch.current ? clearSearch.current() : closeFromOutside()), []);
   const openPanel = useCallback((p: PanelKind | null) => {
     unread.current = false;
     setPanel(p);
+    setTypingIn(p?.kind === 'search' ? p : null);
     if (p) setRevealed(true);
   }, []);
 
@@ -196,8 +204,10 @@ export function App({ initial, initialUpdate, host }: { initial: AppState; initi
           setInside(e.inside);
           break;
         case 'outside-click':
-        case 'escape':
           closeFromOutside();
+          break;
+        case 'escape':
+          onEscape();
           break;
         case 'command':
           setGraceUntil(Date.now() + SHOW_GRACE_MS);
@@ -210,7 +220,7 @@ export function App({ initial, initialUpdate, host }: { initial: AppState; initi
       }
     });
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') closeFromOutside();
+      if (ev.key === 'Escape') onEscape();
     };
     // A press outside the opaque parts (transparent gaps, or anywhere else in a browser) closes the panel.
     const onDown = (ev: MouseEvent) => {
@@ -229,8 +239,8 @@ export function App({ initial, initialUpdate, host }: { initial: AppState; initi
   const sheetRef = useRef<HTMLDivElement>(null);
   const last = useRef<string>('');
   const flags = useRef({ focusable: false, panelOpen: false });
-  // Focusable only while something with inputs is open: Settings, the Add panel, the name editor.
-  flags.current = { focusable: panel?.kind === 'settings' || (panel?.kind === 'add' && !addBusy) || (panel?.kind === 'account' && editing), panelOpen: panel !== null };
+  // Focusable only while something with inputs is open: Settings, the Add panel, the name editor, a search field in use.
+  flags.current = { focusable: panel?.kind === 'settings' || (panel?.kind === 'add' && !addBusy) || (panel?.kind === 'account' && editing) || (panel !== null && panel === typingIn), panelOpen: panel !== null };
 
   const syncLayout = useCallback(async () => {
     const el = sheetRef.current;
@@ -342,10 +352,12 @@ export function App({ initial, initialUpdate, host }: { initial: AppState; initi
     update,
     // what comes of it arrives through onUpdate, like everything else about it
     tellUpdater: (verb) => void bridge.update(verb),
+    typing: (on) => setTypingIn(on ? panel : null),
+    clearSearch,
   };
   // each region names itself as the origin of its actions (main logs it)
   const ctxFor = (origin: UiOrigin): Ctx => ({ ...ctx, dispatch: (a: UiAction, ev?: Event) => void bridge.dispatch(withUi(a, origin, ev)) });
-  const panelOrigin: UiOrigin = shownPanel?.kind === 'account' ? 'panel' : shownPanel?.kind === 'settings' ? 'settings' : shownPanel?.kind === 'activity' ? 'activity' : 'add';
+  const panelOrigin: UiOrigin = shownPanel?.kind === 'account' || shownPanel?.kind === 'search' ? 'panel' : shownPanel?.kind === 'settings' ? 'settings' : shownPanel?.kind === 'activity' ? 'activity' : 'add';
 
   const hide = (key: string) => setHidden((h) => new Set(h).add(key));
 
@@ -368,6 +380,12 @@ export function App({ initial, initialUpdate, host }: { initial: AppState; initi
           ref={sheetRef}
           onMouseEnter={() => setInside(true)}
           onMouseLeave={() => setInside(false)}
+          // A click beside the search field gives the keyboard back to the window the user was in, as leaving the name
+          // editor does: an app that the click opens then does not close the panel. Not a "click" of the keyboard
+          // (detail 0): it goes on from there. The bar opens panels, the pencil the name editor: they decide themselves.
+          onClick={(e) => {
+            if (e.detail > 0 && !(e.target as Element).closest('.search, .name-edit, .bar')) setTypingIn(null);
+          }}
         >
           <div class="sheet__top">
             {peekP.mounted ? <Peek phase={peekP.phase} /> : null}
@@ -383,11 +401,16 @@ export function App({ initial, initialUpdate, host }: { initial: AppState; initi
                 onClose={closePanel}
                 onAdd={() => openPanel({ kind: 'add' })}
                 initialLeave={params.get('leave') === '1'}
-                onEditing={setEditing}
+                onEditing={(on) => {
+                  setEditing(on);
+                  if (on) setTypingIn(null);
+                }}
                 startEditing={params.get('edit') === '1'}
                 initialMenu={params.get('menu') === 'first' ? panelAccount.tasks.find((x) => x.status === 'limit_stopped')?.id ?? panelAccount.tasks[0]?.id : params.get('menu')}
                 initialMark={params.get('mark')}
               />
+            ) : shownPanel.kind === 'search' ? (
+              <SearchPanel phase={panelP.phase} onClose={closePanel} onAdd={() => openPanel({ kind: 'add' })} />
             ) : shownPanel.kind === 'activity' ? (
               <ActivityPanel phase={panelP.phase} onClose={closePanel} />
             ) : shownPanel.kind === 'settings' ? (

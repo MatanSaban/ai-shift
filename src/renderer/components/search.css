@@ -1,0 +1,30 @@
+/* The search by title: its field, the panel that searches all accounts, the found words in a title. */
+.search {
+  display: flex; align-items: center; gap: 7px;
+  height: 32px; padding-inline: 10px 4px;
+  border: 1px solid var(--line); border-radius: var(--r-ctl);
+  background: var(--bg); color: var(--subtle);
+  transition: border-color var(--t-micro) var(--ease);
+}
+.search:hover { border-color: var(--line-strong); }
+.search:has(.search__field:focus) { border-color: var(--accent); }
+.search__field { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; color: var(--text); font-size: 13px; user-select: text; }
+.search__field:focus-visible { outline: none; }
+.search__field::placeholder { color: var(--subtle); }
+.search__field::selection { background: #3d4a1c; color: var(--text); }
+/* like a title: a text keeps its own direction, and stands at the side of the page */
+[dir='rtl'] .search__field { text-align: right; }
+[dir='ltr'] .search__field { text-align: left; }
+
+/* in the panel of an account the field stands between the heading and the list */
+.panel__col--tasks .search { margin: 0 6px 8px; }
+
+.panel--search { min-width: 560px; }
+.found__field { flex: none; padding: 12px 16px 0; }
+.found { min-height: 0; padding: 12px 10px 10px; overflow-y: auto; }
+.found__account + .found__account { margin-top: 16px; }
+.found .eyebrow { margin-bottom: 8px; padding-inline: 6px; color: var(--text); }
+
+/* a found title that is too long for its line goes on below, so that the found word is not in the part that is cut */
+.task__title:has(mark) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; overflow: hidden; overflow-wrap: anywhere; line-height: 1.3; margin-block: -1px; }
+.task__title mark { border-radius: 3px; background: #3d4a1c; color: inherit; }

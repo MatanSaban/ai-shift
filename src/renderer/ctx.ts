@@ -18,6 +18,10 @@ export interface Ctx {
   /** new versions of the app: how far it is, and the one word that a click says about it (components/Update.tsx) */
   update: UpdateState;
   tellUpdater(verb: UpdateVerb): void;
+  /** a search field is in use, so the window takes the keyboard for the open panel; false gives it back (components/SearchField.tsx) */
+  typing(on: boolean): void;
+  /** empties the search field that has text in it (null = there is none): what Escape does before anything else */
+  clearSearch: { current: (() => void) | null };
 }
 
 export const AppCtx = createContext<Ctx | null>(null);

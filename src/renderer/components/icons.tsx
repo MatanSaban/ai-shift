@@ -87,6 +87,13 @@ export const IconPlus = (p: P) => (
   </Svg>
 );
 
+export const IconSearch = (p: P) => (
+  <Svg {...p}>
+    <circle cx="7" cy="7" r="4.25" />
+    <path d="M10.25 10.25 13.5 13.5" />
+  </Svg>
+);
+
 export const IconPencil = (p: P) => (
   <Svg {...p}>
     <path d="M10.5 3 13 5.5 6 12.5H3.5V10z" />

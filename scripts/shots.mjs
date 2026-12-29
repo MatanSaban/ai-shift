@@ -158,6 +158,15 @@ const SHOTS = [
     ...['idle:never', 'current', 'available', 'downloading', 'failed:damaged'].map((u) => [`about-${u.replace(':', '-')}`, `mock=normal&view=settings&toasts=0&update=${u}`, { tall: true, scroll: '.settings' }]),
     ['welcome', 'mock=normal&view=welcome&update=idle:never'],
   ].map(([name, query, opts]) => [`s5-${name}-${l}`, `${query}&lang=${l}`, opts])),
+  // searching conversations by title: in one account and in all of them, nothing found, nothing typed yet (both languages)
+  ...[['he', 'מסלול', 'תזכורות', 'צפרדע'], ['en', 'the', 'keyboard', 'penguin']].flatMap(([l, some, one, none]) => [
+    ['account', `mock=normal&view=account&account=${A}`, { fill: some }],
+    ['account-one', `mock=normal&view=account&account=${B}`, { fill: one }],
+    ['account-none', `mock=normal&view=account&account=${A}`, { fill: none }],
+    ['all', 'mock=skipsent&view=search&toasts=0', { fill: some }],
+    ['all-none', 'mock=normal&view=search', { fill: none }],
+    ['all-hint', 'mock=normal&view=search'],
+  ].map(([name, query, opts]) => [`s6-${name}-${l}`, `${query}&lang=${l}`, opts])),
 ];
 const SCALES = (arg('scales') ?? '1.25').split(',').map(Number);
 const EXTRA_1X = ['normal-bar', 'normal-account-menu', 'exhausted-bar-limit'];
@@ -187,6 +196,7 @@ async function main() {
       await page.waitForSelector('html[data-ready="1"]', { timeout: 10_000 });
       await page.evaluate(() => document.fonts.ready);
       if (opts.click) await page.locator('.seg').nth(opts.clickNth ?? 0).locator('.seg__opt').nth(1).click();
+      if (opts.fill) await page.fill('[data-act="search-field"]', opts.fill);
       if (opts.scroll) await page.evaluate((sel) => { const el = document.querySelector(sel); if (el) el.scrollTop = el.scrollHeight; }, opts.scroll);
       if (opts.into) await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'end' }), opts.into);
       if (opts.hover) await page.hover(opts.hover);

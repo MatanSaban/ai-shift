@@ -1,13 +1,15 @@
-import type { JSX } from 'preact';
+import type { ComponentChildren, JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { AccountState, TaskState, UsageWindow } from '../../shared/contract.ts';
 import { useApp } from '../ctx.ts';
 import { accountBlocked, canSignInAgain, hasSecondAccount, needsConnect, noSignIn, promptCopyOf, providerOf, targetName, textDir, toggleMarked, usageMode, waitingHere } from '../format.ts';
 import { accountLabel, agoText, constrainedWindow, folderName, formatPercent, freshText, moveNeedsConfirm, moveTargets, openWhere, percentHealth, resetText, secondsLeft, untilText, windowLabel as windowName } from '../format.ts';
 import { maybeKey, type Key } from '../i18n.ts';
+import { searchWords, titleMatches, titleParts } from '../search.ts';
 import { IconClose, IconCopy, IconMove, IconOpen, IconPlus, IconRefresh } from './icons.tsx';
 import { AccountName, AllowMoves, allowMoves, RemoveAccount } from './AccountBits.tsx';
 import { MoveWhat } from './MoveConsent.tsx';
+import { SearchField } from './SearchField.tsx';
 import { SeatSettings } from './SeatSettings.tsx';
 import { NotStarted, OriginalNote, TryToContinue } from './AutoContinue.tsx';
 import { FolderGone } from './FolderGone.tsx';
@@ -115,7 +117,8 @@ function CopyPrompt({ task }: { task: TaskState }) {
   );
 }
 
-function TaskRow({ task, menuOpen, onMenu, mark, onAdd }: { task: TaskState; menuOpen: boolean; onMenu(open: boolean): void; mark: MarkProps; onAdd(): void }) {
+/** `words` = what a search looks for: its places in the title are marked. */
+function TaskRow({ task, words, menuOpen, onMenu, mark, onAdd }: { task: TaskState; words: string[]; menuOpen: boolean; onMenu(open: boolean): void; mark: MarkProps; onAdd(): void }) {
   const ctx = useApp();
   const { t, now, state, dispatch } = ctx;
   const targets = moveTargets(state, task);
@@ -127,6 +130,7 @@ function TaskRow({ task, menuOpen, onMenu, mark, onAdd }: { task: TaskState; men
     // the account panel the click came from is the source (the same id can be under two accounts)
     dispatch({ type: 'transfer.request', taskId: task.id, toAccountId, fromAccountId: task.accountId }, ev);
   };
+  const titleDir = textDir(task.title, state.settings.language === 'he' ? 'rtl' : 'ltr');
   const tr = task.transfer;
   const activeTr = tr && (tr.state === 'countdown' || tr.state === 'pending' || tr.state === 'running' || tr.state === 'awaiting_user');
   const canMove = task.transferable !== false && task.status !== 'moved' && !activeTr;
@@ -136,8 +140,8 @@ function TaskRow({ task, menuOpen, onMenu, mark, onAdd }: { task: TaskState; men
         {mark ? <Check checked={mark.on} disabled={!mark.can} label={t('mark.task')} act="task-mark" onChange={mark.set} /> : null}
         <span class={`task__mark task__mark--${task.status}`} aria-hidden="true" />
         <div class="task__body">
-          <div class="task__title" dir={textDir(task.title, state.settings.language === 'he' ? 'rtl' : 'ltr')} title={task.title}>
-            <Bdi>{task.title}</Bdi>
+          <div class="task__title" dir={titleDir} title={task.title}>
+            <bdi dir={titleDir}>{titleParts(task.title, words).map((p) => (p.hit ? <mark>{p.text}</mark> : p.text))}</bdi>
           </div>
           <div class="task__meta">
             {task.status !== 'moved' || !tr ? (
@@ -357,7 +361,11 @@ function PendingBody({ account }: { account: AccountState }) {
   );
 }
 
-export function AccountPanel({ account, phase, onClose, onAdd, initialMenu, onEditing, startEditing, initialMark, initialLeave }: { account: AccountState; phase: string; onClose(): void; onAdd(): void; initialMenu?: string | null; onEditing(on: boolean): void; startEditing?: boolean; initialMark?: string | null; initialLeave?: boolean }) {
+/**
+ * The conversations of one account under their heading, with marking where something waits. `tasks` = the ones a search
+ * leaves of them (else all), `words` = what it looks for; `children` stand between the heading and the list.
+ */
+export function TaskList({ account, tasks, words, title, children, onAdd, initialMenu, initialMark }: { account: AccountState; tasks: TaskState[]; words: string[]; title: ComponentChildren; children?: ComponentChildren; onAdd(): void; initialMenu?: string | null; initialMark?: string | null }) {
   const { t, now, state, dispatch } = useApp();
   const [menu, setMenu] = useState<string | null>(initialMenu ?? null);
   // marked conversations, kept per panel (the panel is keyed by account: another account or a
@@ -365,9 +373,75 @@ export function AccountPanel({ account, phase, onClose, onAdd, initialMenu, onEd
   const waiting = waitingHere(state, account);
   const [marked, setMarked] = useState<string[]>(() => (initialMark ? waiting.slice(0, /^\d+$/.test(initialMark) ? Number(initialMark) : undefined) : []));
   const liveMarked = marked.filter((id) => waiting.includes(id));
-  const markWaiting = waiting.filter((id) => !liveMarked.includes(id));
+  // a search leaves the marks as they are (the bar below counts them all); "mark all" is about what it shows
+  const waitingShown = waiting.filter((id) => tasks.some((x) => x.id === id));
+  const markWaiting = waitingShown.filter((id) => !liveMarked.includes(id));
   // a blocked account cannot continue anything now (marking stays)
   const blocked = accountBlocked(account, now);
+  return (
+    <>
+      <h3 class="eyebrow eyebrow--tasks">
+        {title} <Num class="eyebrow__count">{tasks.length}</Num>
+        {markWaiting.length > 0 ? (
+          <button type="button" class="linkbtn" data-act="mark-waiting" onClick={() => setMarked([...liveMarked, ...markWaiting])}>
+            {t('mark.waiting')} <Num class="linkbtn__n">{waitingShown.length}</Num>
+          </button>
+        ) : null}
+      </h3>
+      {children}
+      {account.tasks.length === 0 ? (
+        <div class="empty">{t('panel.no_tasks')}</div>
+      ) : tasks.length === 0 ? (
+        <div class="empty" role="status" data-act="search-none">{t('search.none')}</div>
+      ) : (
+        <ul class="tasks">
+          {tasks.map((task) => (
+            <TaskRow
+              key={task.id}
+              task={task}
+              words={words}
+              menuOpen={menu === task.id}
+              onAdd={onAdd}
+              onMenu={(o) => setMenu(o ? task.id : null)}
+              mark={waiting.length ? { can: waiting.includes(task.id), on: liveMarked.includes(task.id), set: (on) => setMarked(toggleMarked(liveMarked, task.id, on)) } : null}
+            />
+          ))}
+        </ul>
+      )}
+      {liveMarked.length > 0 ? (
+        <div class="markbar" role="region" aria-label={t('mark.count', { n: liveMarked.length })} data-act="markbar">
+          <div class="markbar__text">
+            <span class="markbar__count">
+              <Rich text={(p) => t('mark.count', p)} params={{ n: liveMarked.length }} />
+            </span>
+            <span class={`markbar__hint${blocked ? ' is-warn' : ''}`}>{t(blocked ? 'continue.account_blocked' : 'continue.mark_hint')}</span>
+          </div>
+          <Button
+            size="sm"
+            variant="primary"
+            data-act="continue-marked"
+            disabled={blocked}
+            onClick={() => {
+              dispatch({ type: 'tasks.continue', accountId: account.id, taskIds: liveMarked });
+              setMarked([]);
+            }}
+          >
+            {t('mark.continue')}
+          </Button>
+          <Button size="sm" variant="ghost" data-act="clear-marked" onClick={() => setMarked([])}>
+            {t('mark.clear')}
+          </Button>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+export function AccountPanel({ account, phase, onClose, onAdd, initialMenu, onEditing, startEditing, initialMark, initialLeave }: { account: AccountState; phase: string; onClose(): void; onAdd(): void; initialMenu?: string | null; onEditing(on: boolean): void; startEditing?: boolean; initialMark?: string | null; initialLeave?: boolean }) {
+  const { t, now, state, dispatch } = useApp();
+  // a search in this account; without words every conversation is listed
+  const [query, setQuery] = useState('');
+  const words = searchWords(query);
   const u = account.usage;
   const label = accountLabel(state, account.id);
   const mode = usageMode(account);
@@ -495,55 +569,9 @@ export function AccountPanel({ account, phase, onClose, onAdd, initialMenu, onEd
           {signingAgain ? <p class="surfaces__line" role="status" ref={againLine} data-act="connect-again-note">{t('seat.explain.2')}</p> : null}
         </div>
         <div class="panel__col panel__col--tasks">
-          <h3 class="eyebrow eyebrow--tasks">
-            {t('panel.tasks')} <Num class="eyebrow__count">{account.tasks.length}</Num>
-            {markWaiting.length > 0 ? (
-              <button type="button" class="linkbtn" data-act="mark-waiting" onClick={() => setMarked([...liveMarked, ...markWaiting])}>
-                {t('mark.waiting')} <Num class="linkbtn__n">{waiting.length}</Num>
-              </button>
-            ) : null}
-          </h3>
-          {account.tasks.length === 0 ? (
-            <div class="empty">{t('panel.no_tasks')}</div>
-          ) : (
-            <ul class="tasks">
-              {account.tasks.map((task) => (
-                <TaskRow
-                  key={task.id}
-                  task={task}
-                  menuOpen={menu === task.id}
-                  onAdd={onAdd}
-                  onMenu={(o) => setMenu(o ? task.id : null)}
-                  mark={waiting.length ? { can: waiting.includes(task.id), on: liveMarked.includes(task.id), set: (on) => setMarked(toggleMarked(liveMarked, task.id, on)) } : null}
-                />
-              ))}
-            </ul>
-          )}
-          {liveMarked.length > 0 ? (
-            <div class="markbar" role="region" aria-label={t('mark.count', { n: liveMarked.length })} data-act="markbar">
-              <div class="markbar__text">
-                <span class="markbar__count">
-                  <Rich text={(p) => t('mark.count', p)} params={{ n: liveMarked.length }} />
-                </span>
-                <span class={`markbar__hint${blocked ? ' is-warn' : ''}`}>{t(blocked ? 'continue.account_blocked' : 'continue.mark_hint')}</span>
-              </div>
-              <Button
-                size="sm"
-                variant="primary"
-                data-act="continue-marked"
-                disabled={blocked}
-                onClick={() => {
-                  dispatch({ type: 'tasks.continue', accountId: account.id, taskIds: liveMarked });
-                  setMarked([]);
-                }}
-              >
-                {t('mark.continue')}
-              </Button>
-              <Button size="sm" variant="ghost" data-act="clear-marked" onClick={() => setMarked([])}>
-                {t('mark.clear')}
-              </Button>
-            </div>
-          ) : null}
+          <TaskList account={account} tasks={account.tasks.filter((x) => titleMatches(x.title, words))} words={words} title={t('panel.tasks')} onAdd={onAdd} initialMenu={initialMenu} initialMark={initialMark}>
+            {account.tasks.length > 0 ? <SearchField value={query} onInput={setQuery} label={t('search.label.account')} /> : null}
+          </TaskList>
         </div>
       </div>
       )}

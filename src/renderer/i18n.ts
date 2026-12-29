@@ -684,6 +684,16 @@ const he = {
   'folder.copy': 'העתקת נתיב התיקייה',
   'activity.transfer_folder_gone': '"{task}" נפתחה ב-{to}. התיקייה שבה השיחה התחילה כבר לא קיימת, ולכן אפליקציית Claude תבקש לבחור תיקייה. צריך ללחוץ שם על "Choose folder" ולבחור את התיקייה הזו:',
   'activity.transfer_folder_gone_unknown': '"{task}" נפתחה ב-{to}. התיקייה שבה השיחה התחילה כבר לא קיימת, ולכן אפליקציית Claude תבקש לבחור תיקייה. צריך ללחוץ שם על "Choose folder" ולבחור את התיקייה של הפרויקט',
+
+  // searching conversations by title
+  'bar.search': 'חיפוש שיחות',
+  'search.title': 'חיפוש שיחות',
+  'search.placeholder': 'חיפוש לפי כותרת השיחה',
+  'search.label.account': 'חיפוש לפי כותרת בשיחות של החשבון הזה',
+  'search.label.all': 'חיפוש לפי כותרת בשיחות של כל החשבונות',
+  'search.clear': 'ניקוי החיפוש',
+  'search.hint': 'אפשר להקליד מילה אחת או יותר מהכותרת. החיפוש הוא בשיחות של כל החשבונות, ורק בכותרות שלהן.',
+  'search.none': 'אין שיחה שמתאימה לחיפוש',
 };
 
 export type Key = keyof typeof he;
@@ -1358,6 +1368,16 @@ const en: Record<Key, string> = {
   'folder.copy': 'Copy folder path',
   'activity.transfer_folder_gone': '"{task}" opened on {to}. The folder this conversation started in no longer exists, so the Claude app will ask for a folder. Click "Choose folder" there and pick this folder:',
   'activity.transfer_folder_gone_unknown': '"{task}" opened on {to}. The folder this conversation started in no longer exists, so the Claude app will ask for a folder. Click "Choose folder" there and pick the project\'s folder',
+
+  // searching conversations by title
+  'bar.search': 'Search conversations',
+  'search.title': 'Search conversations',
+  'search.placeholder': 'Search by conversation title',
+  'search.label.account': 'Search the conversations of this account by title',
+  'search.label.all': 'Search the conversations of all accounts by title',
+  'search.clear': 'Clear search',
+  'search.hint': 'Type one or more words of the title. The search covers the conversations of all accounts, and only their titles.',
+  'search.none': 'No conversation fits the search',
 };
 
 const dicts: Record<Lang, Record<Key, string>> = { he, en };

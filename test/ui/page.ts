@@ -45,6 +45,7 @@ class PageNode {
   addEventListener(name: string, f: (e: object) => void): void { this.onEvent.set(name, f); }
   removeEventListener(name: string): void { this.onEvent.delete(name); }
   closest(): null { return null; }
+  focus(): void {}
   getBoundingClientRect(): object { return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
 }
 
@@ -96,6 +97,8 @@ export interface Page {
   /** every `data-act` that is there */
   acts(): string[];
   click(part: PageNode | undefined): void;
+  /** the field now has this text, as if it was typed */
+  type(part: PageNode | undefined, value: string): void;
 }
 
 /** A page with one component of src/renderer. */
@@ -116,7 +119,7 @@ export async function openPage(component: string, file: string, props: object = 
         props = other;
         m.act(() => m.render(null, root));
       }
-      const ctx = { state, lang, t: m.makeT(lang, true), now: state.now, host: { host: 'browser', mock: 'normal', frozen: true }, dispatch: (a: UiAction) => void sent.push(a), copy: async (text: string) => void page.copied.push(text), copyPrompt: async () => null, update: page.update, tellUpdater: (verb: UpdateVerb) => void told.push(verb) };
+      const ctx = { state, lang, t: m.makeT(lang, true), now: state.now, host: { host: 'browser', mock: 'normal', frozen: true }, dispatch: (a: UiAction) => void sent.push(a), copy: async (text: string) => void page.copied.push(text), copyPrompt: async () => null, update: page.update, tellUpdater: (verb: UpdateVerb) => void told.push(verb), typing() {}, clearSearch: { current: null } };
       m.act(() => m.render(m.h(m.AppCtx.Provider, { value: ctx }, m.h(m[component], props)), root));
     },
     text: (part = root) => text(part).trim(),
@@ -125,6 +128,10 @@ export async function openPage(component: string, file: string, props: object = 
     click(part) {
       if (!part) throw new Error('there is nothing to click');
       m.act(() => part.onEvent.get('click')?.call(part, { type: 'click', currentTarget: part, target: part, preventDefault() {}, stopPropagation() {} }));
+    },
+    type(part, value) {
+      if (!part) throw new Error('there is no field');
+      m.act(() => part.onEvent.get('input')?.call(part, { type: 'input', currentTarget: { value }, target: { value } }));
     },
   };
   return page;

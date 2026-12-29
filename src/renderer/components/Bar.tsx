@@ -5,10 +5,10 @@ import { params } from '../bridge.ts';
 import { DEV } from '../../shared/build.ts';
 import { useApp } from '../ctx.ts';
 import { accountLabel, agoText, BAR_EDGE, barFit, chipReset, constrainedWindow, draftWaitingIn, emptyBar, formatPercent, freshText, movesByItself, needsConnect, peekWidth, percentHealth, taskCountText, usageMode, visibleAccounts, type BarFit } from '../format.ts';
-import { IconActivity, IconPlus, IconSettings } from './icons.tsx';
+import { IconActivity, IconPlus, IconSearch, IconSettings } from './icons.tsx';
 import { Bdi, Dot, IconButton, Meter, Num } from './primitives.tsx';
 
-export type PanelKind = { kind: 'account'; id: string } | { kind: 'activity' } | { kind: 'settings' } | { kind: 'add' } | { kind: 'welcome' };
+export type PanelKind = { kind: 'account'; id: string } | { kind: 'search' } | { kind: 'activity' } | { kind: 'settings' } | { kind: 'add' } | { kind: 'welcome' };
 
 /**
  * Width of the work area of the monitor the widget is on (DIP). Electron: the
@@ -223,6 +223,9 @@ export function Bar({ phase, panel, onPanel }: { phase: string; panel: PanelKind
           </span>
           <span class="auto__label">{auto ? t('bar.auto.on') : t('bar.auto.off')}</span>
         </button> : null}
+        <IconButton label={t('bar.search')} data-act="search" active={panel?.kind === 'search'} onClick={() => toggle({ kind: 'search' })}>
+          <IconSearch />
+        </IconButton>
         <IconButton label={t('bar.activity')} data-act="activity" active={panel?.kind === 'activity'} onClick={() => toggle({ kind: 'activity' })}>
           <IconActivity />
         </IconButton>
