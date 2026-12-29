@@ -145,6 +145,13 @@ const SHOTS = [
     ['own-chosen', `mock=ownsettings&view=account&account=${A}&toasts=0`],
     ['briefs', 'mock=normal&view=settings&adv=1', { tall: true, into: '[data-act="briefs"]' }],
   ].map(([name, query, opts]) => [`s4-${name}-${l}`, `${query}&lang=${l}`, opts])),
+  // new versions: the card in every phase, the lines in About, the line on the first-run card (both languages)
+  ...['he', 'en'].flatMap((l) => [
+    ...['available', 'downloading', 'waiting:move', 'installing', 'updated', 'failed:refused', 'failed:space', 'failed:network'].map((u) => [`card-${u.replace(':', '-')}`, `mock=normal&view=bar&update=${u}`]),
+    ['card-by-hand', 'mock=normal&view=bar&update=available&byhand=1'],
+    ...['idle:never', 'current', 'available', 'downloading', 'failed:damaged'].map((u) => [`about-${u.replace(':', '-')}`, `mock=normal&view=settings&toasts=0&update=${u}`, { tall: true, scroll: '.settings' }]),
+    ['welcome', 'mock=normal&view=welcome&update=idle:never'],
+  ].map(([name, query, opts]) => [`s5-${name}-${l}`, `${query}&lang=${l}`, opts])),
 ];
 const SCALES = (arg('scales') ?? '1.25').split(',').map(Number);
 const EXTRA_1X = ['normal-bar', 'normal-account-menu', 'exhausted-bar-limit'];

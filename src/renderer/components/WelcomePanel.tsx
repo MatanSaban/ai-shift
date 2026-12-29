@@ -8,11 +8,11 @@ const PARTS: { title: Key; lines: Key[] }[] = [
   { title: 'welcome.what', lines: ['welcome.what.1', 'welcome.what.2', 'welcome.what.3'] },
   { title: 'welcome.need', lines: ['welcome.need.1'] },
   { title: 'welcome.where', lines: ['welcome.where.1', 'welcome.where.2'] },
-  { title: 'welcome.data', lines: ['data.read', 'data.local', 'data.vendors', 'welcome.more'] },
+  { title: 'welcome.data', lines: ['data.read', 'data.local', 'data.vendors', 'welcome.updates', 'welcome.more'] },
 ];
 
 export function WelcomePanel({ phase, onDone }: { phase: string; onDone(): void }) {
-  const { t } = useApp();
+  const { t, update } = useApp();
   return (
     <section class={`panel panel--welcome layer is-${phase}`} data-solid data-act="welcome" aria-label={t('welcome.title')}>
       <header class="panel__head">
@@ -25,7 +25,7 @@ export function WelcomePanel({ phase, onDone }: { phase: string; onDone(): void 
           <div class="welcome__part">
             <h3 class="eyebrow">{t(p.title)}</h3>
             <ul class="steps">
-              {p.lines.map((k) => (
+              {p.lines.filter((k) => k !== 'welcome.updates' || update.supported).map((k) => (
                 <li class="steps__row" key={k}>
                   <span class="steps__mark" aria-hidden="true" />
                   <span>{t(k)}</span>

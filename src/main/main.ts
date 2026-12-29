@@ -1,10 +1,10 @@
 // AI-Shift - Electron main process.
 import './continueHook.ts'; // first: called by a hook of Claude Code, the program ends in here, before Electron does anything
-import { app, BrowserWindow, clipboard, dialog, ipcMain, powerMonitor, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, net, powerMonitor, screen, session, shell } from 'electron';
 import { existsSync, mkdirSync, realpathSync, writeFileSync, writeSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { AppState, UiAction } from '../shared/contract.ts';
-import type { DisplayInfo, HostInfo, LayoutRequest } from '../shared/ui-bridge.ts';
+import { NO_UPDATES, type DisplayInfo, type HostInfo, type LayoutRequest } from '../shared/ui-bridge.ts';
 import { BRAND, CHANNEL, VERSION } from '../shared/brand.ts';
 import { ENGINE_FAILED_NOTICE, hostEngine, type HostedEngine } from './engineHost.ts';
 import { createLauncher } from './launcher.ts';
@@ -24,9 +24,13 @@ import { applyLoginItem } from './loginItem.ts';
 import { claimPageAddress, PAGE_URL, servePage } from './page.ts';
 import { openPlace } from './places.ts';
 import { isPrivateCopy } from './privateCopy.ts';
-import { loadOpenSigned } from './signature.ts';
+import { loadHoldFile, loadOpenSigned } from './signature.ts';
 import { openTerminals, rememberTerminals } from './terminals.ts';
 import { ShiftTray } from './tray.ts';
+import { netTransport } from './update/fetch.ts';
+import { startInstaller, whyByHand } from './update/install.ts';
+import { updateSource } from './update/keys.ts';
+import { createUpdater } from './update/updater.ts';
 import { fullscreenOnAnyDisplay, loadWin32 } from './win32.ts';
 import { WidgetWindow } from './widgetWindow.ts';
 import { FakePointer, runRealSmoke, runSmoke } from './smoke.ts';
@@ -167,7 +171,8 @@ async function main(log: Log, engineLog: Log): Promise<void> {
     log('warn', 'running with full administrator rights: this account has no normal mode');
     if (firstTime(dataDir, 'admin')) warn('start.always_raised');
   }
-  if (isPrivateCopy(dataDir)) {
+  const privateCopy = isPrivateCopy(dataDir);
+  if (privateCopy) {
     log('warn', 'started from inside another app: the data folder is a private copy of that app');
     warn('start.private_copy');
   }
@@ -222,6 +227,30 @@ async function main(log: Log, engineLog: Log): Promise<void> {
   widgetHwnd = () => widget.ownHwnd(); // the fullscreen check never counts AI-Shift itself
   const mine = (e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) => e.sender === widget.win.webContents;
 
+  // New versions (src/main/update/). A build that has no address to look at has no updater either: no timer, no
+  // request, and the page shows nothing about it.
+  const source = updateSource();
+  const byHand = source && whyByHand({ packaged: app.isPackaged, exe: process.execPath, name: BRAND.exeName, privateCopy });
+  if (byHand) log('info', 'update: this copy cannot be updated from the app', { reason: byHand });
+  let welcomeOpen = welcome; // the page opens the first-run card with its first layout
+  const updater = source && createUpdater({
+    source,
+    version: VERSION,
+    dataDir,
+    installDir: dirname(process.execPath),
+    env,
+    request: netTransport(net, session.fromPartition('update', { cache: false }), BRAND.productName), // in memory: no "persist:"
+    hold: byHand ? null : loadHoldFile(log) ?? null,
+    start: (file) => startInstaller(file, env),
+    state: () => engine.getState(),
+    fullscreen: () => fullscreenOnAnyDisplay(win32, widgetHwnd()),
+    welcome: () => welcomeOpen,
+    show(s) {
+      if (!stopping && !widget.win.isDestroyed()) widget.win.webContents.send('shift:update-state', s);
+    },
+    log,
+  });
+
   ipcMain.handle('shift:getState', (e) => (mine(e) ? engine.getState() : null));
   ipcMain.handle('shift:info', (e) => (mine(e) ? info : null));
   ipcMain.handle('shift:displays', (e): DisplayInfo[] => {
@@ -241,6 +270,7 @@ async function main(log: Log, engineLog: Log): Promise<void> {
   ipcMain.handle('shift:dispatch', (e, action: unknown) => (mine(e) ? handleUiDispatch(action, { dispatch: (a) => engine.dispatch(a), log }) : undefined));
   ipcMain.handle('shift:layout', (e, req: LayoutRequest) => {
     if (!mine(e) || !req || !Number.isFinite(req.width) || !Number.isFinite(req.height)) return;
+    if (!req.panelOpen) welcomeOpen = false;
     widget.layout({ width: req.width, height: req.height, focusable: !!req.focusable, panelOpen: !!req.panelOpen, solids: sanitizeRects(req.solids) });
   });
   ipcMain.handle('shift:copy', (e, text: string) => {
@@ -262,6 +292,8 @@ async function main(log: Log, engineLog: Log): Promise<void> {
       openExternal: (url) => shell.openExternal(url),
     });
   });
+  // one word of the page, and nothing with it: `act` in updater.ts (unit-tested)
+  ipcMain.handle('shift:update', (e, verb: unknown) => (mine(e) ? (updater ? updater.act(verb) : NO_UPDATES) : null));
 
   const tray = new ShiftTray({
     show: () => widget.showCommand('show'),
@@ -280,11 +312,11 @@ async function main(log: Log, engineLog: Log): Promise<void> {
   }, elevation === 'always');
   tray.update(state);
   showWidget = () => widget.showCommand('show');
-  shutDown = () => {
+  shutDown = async () => {
     widget.allowClose(); // from here on a close is AI-Shift's own
     if (!widget.win.isDestroyed()) widget.win.hide(); // it goes with the tray icon, a running check may still take a moment
     tray.destroy();
-    return engine.stop(atOnce);
+    await Promise.all([engine.stop(atOnce), updater?.stop()]);
   };
 
   // "Start with Windows": the entry follows the setting, at start and when it changes. The settings of an
@@ -308,6 +340,7 @@ async function main(log: Log, engineLog: Log): Promise<void> {
     if (stopping) return; // the tray icon is gone already
     state = s;
     followLoginItem(s);
+    updater?.look();
     if (!widget.win.isDestroyed()) widget.win.webContents.send('shift:state', s);
     tray.update(s);
     const k = JSON.stringify(s.settings.display.monitor);

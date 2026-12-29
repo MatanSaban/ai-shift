@@ -36,7 +36,7 @@ const ALLOWED_FONTS = ['Saviv-Regular.woff2', 'Saviv-SemiBold.woff2', 'Saviv-Ext
 /** Developer switches: none of these names may be left in the release output (src/shared/build.ts). */
 const DEV_SWITCHES = [
   'SHIFT_MOCK', 'SHIFT_SMOKE', 'SHIFT_RENDERER_URL', 'SHIFT_DATA_DIR', 'SHIFT_CODEX_EXE',
-  'SHIFT_CODEX_APPSERVER_MODE', 'SHIFT_DRY_RUN', 'SHIFT_DEBUG', '__SHIFT_DEV__',
+  'SHIFT_CODEX_APPSERVER_MODE', 'SHIFT_DRY_RUN', 'SHIFT_DEBUG', 'SHIFT_UPDATE_FEED', '__SHIFT_DEV__',
 ];
 /** Texts that exist only in the mock engine, the browser bridge and the smoke runs. */
 const DEV_MARKERS = ['[ai-shift mock]', 'tr-mock-', 'electron-smoke', 'smoke step', 'smoke helper', 'Demo mode', 'מצב הדגמה'];

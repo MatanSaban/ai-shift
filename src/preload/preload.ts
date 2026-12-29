@@ -2,7 +2,7 @@
 // `electron` may be required here; it is bundled to CommonJS.
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ActionReply, AppState, UiAction } from '../shared/contract.ts';
-import type { ShiftBridge, HostEvent, LayoutRequest, Place } from '../shared/ui-bridge.ts';
+import type { ShiftBridge, HostEvent, LayoutRequest, Place, UpdateState, UpdateVerb } from '../shared/ui-bridge.ts';
 
 const api: ShiftBridge = {
   getState: () => ipcRenderer.invoke('shift:getState') as Promise<AppState>,
@@ -22,6 +22,12 @@ const api: ShiftBridge = {
   },
   copyText: (text: string) => ipcRenderer.invoke('shift:copy', text) as Promise<void>,
   open: (what: Place) => ipcRenderer.invoke('shift:open', what) as Promise<void>,
+  update: (verb: UpdateVerb) => ipcRenderer.invoke('shift:update', verb) as Promise<UpdateState>,
+  onUpdate(cb) {
+    const h = (_e: unknown, s: UpdateState) => cb(s);
+    ipcRenderer.on('shift:update-state', h);
+    return () => void ipcRenderer.off('shift:update-state', h);
+  },
 };
 
 contextBridge.exposeInMainWorld('shift', api);

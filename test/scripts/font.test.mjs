@@ -55,7 +55,7 @@ test('the release channel stops without the font, unless the system font was ask
 test('scripts/dist.mjs really stops, before it touches anything', () => {
   // a copy of what the script reads, without assets/fonts; what it would build next is not there either
   const dir = tempDir('shift-font-');
-  for (const p of ['scripts', 'src/shared', 'src/engine/claude/autoContinue/entries.ts', 'package.json', 'LICENSE', 'THIRD-PARTY-NOTICES.md']) fs.cpSync(path.join(ROOT, p), path.join(dir, p), { recursive: true });
+  for (const p of ['scripts', 'src/shared', 'src/main/update', 'src/engine/claude/autoContinue/entries.ts', 'package.json', 'LICENSE', 'THIRD-PARTY-NOTICES.md']) fs.cpSync(path.join(ROOT, p), path.join(dir, p), { recursive: true });
   fs.mkdirSync(path.join(dir, 'dist'));
   const modules = path.join(dir, 'node_modules');
   fs.symlinkSync(path.join(ROOT, 'node_modules'), modules, 'junction');

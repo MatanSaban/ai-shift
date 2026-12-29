@@ -3,12 +3,15 @@
 //   node scripts/dist.mjs --channel test    "AI-Shift Test", the same app beside it, for trying things out
 //   --system-font                           use the Windows system font. Without this switch the release channel
 //                                           stops when the files of the interface font are missing
+//   --update-feed <file>                    test channel only, to try an update on this PC: where the app looks for new
+//                                           versions, { "url": "http://127.0.0.1:<port>", "keys": [<public key>] }
 //   --list <file>                           private strings for the last check (scripts/check-clean.mjs)
 //   --for-inspection                        the release channel stops without that list, and while the publisher or
 //                                           the copyright holder is not set. This builds it all the same, only to
 //                                           look at the result: "INSPECTION" is in the name of the installer
 // Result in dist-package/<channel>/: the installer, the packaged app (win-unpacked) and the generated part
-// of the installer script.
+// of the installer script. A release that passed every check gets checked.json beside it: without that,
+// scripts/release.mjs does not sign it.
 //
 // Per user, no administrator rights, not signed. electron-builder would look for a certificate in the
 // environment and can only edit an exe with a tool bundle that needs the right to create symbolic links;
@@ -19,11 +22,12 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { RELEASE_KEYS } from '../src/main/update/keys.ts';
 import { brandOf } from '../src/shared/brand.ts';
 import { afterPack, contents, FUSES, hasAppId, readFuses } from './after-pack.mjs';
 import { readAsar } from './asar.mjs';
-import { FONT_FILES, fontProblem, interfaceFont, ROOT } from './build-env.mjs';
-import { releaseProblem } from './release-gate.mjs';
+import { FONT_FILES, fontProblem, interfaceFont, ROOT, updateFeed } from './build-env.mjs';
+import { forgetChecked, releaseProblem, updateProblem, writeChecked } from './release-gate.mjs';
 
 let built = null; // the installer, once it is there: one that fails a check after that is not left behind
 
@@ -52,7 +56,14 @@ const args = process.argv.slice(2);
 const option = (name) => (args.includes(name) ? (args[args.indexOf(name) + 1] ?? fail(`${name} needs a value`)) : null);
 const channel = option('--channel') ?? 'release';
 if (channel !== 'release' && channel !== 'test') fail('the channel is "release" or "test"');
+forgetChecked(join(ROOT, 'dist-package', channel)); // before anything can stop this build: then the one before cannot be signed either
 const brand = brandOf(channel);
+const feedFile = option('--update-feed');
+if (feedFile) process.env.SHIFT_UPDATE_FEED = resolve(feedFile); // for the builds below
+let feed = null;
+try { feed = updateFeed(channel); } catch (e) { fail(e.message); }
+const noUpdates = updateProblem(brand, RELEASE_KEYS);
+if (noUpdates) fail(noUpdates.stop);
 if (args.includes('--system-font')) process.env.SHIFT_FONT = 'system'; // for the Vite build below
 const font = interfaceFont();
 const problem = fontProblem(channel, font, args.includes('--system-font'));
@@ -132,7 +143,7 @@ await builder.build({
       createStartMenuShortcut: false, // installer.nsh makes it: this one would write over another program's
       deleteAppDataOnUninstall: false,
       packElevateHelper: false,
-      differentialPackage: false, // no updater
+      differentialPackage: false, // an update is the whole installer (src/main/update)
     },
   },
 });
@@ -164,7 +175,10 @@ console.log(`  installer  ${join(out, installer)}  ${mb(statSync(built).size)}`)
 console.log(`  sha256     ${createHash('sha256').update(readFileSync(built)).digest('hex')}  (publish it beside the installer: it is not signed)`);
 console.log(`  installed  ${files.length} files, ${mb(files.reduce((n, f) => n + statSync(join(app, f)).size, 0))}`);
 console.log(`  font       ${font.says}`);
+console.log(`  updates    ${feed ? `a try: from ${feed.url}, with a key of its own` : brand.updateUrl || 'looks for none'}`);
 console.log(`  fuses      ${Object.entries(fuses).map(([name, on]) => `${name} ${on ? 'on' : 'off'}`).join(', ')}`);
 console.log(`  app.asar   checksum in the exe: ${asar.headerSha256}`);
 for (const e of asar.entries) console.log(`    ${String(e.size).padStart(9)}  ${e.path}${e.unpacked ? '  (unpacked)' : ''}`);
 if (inspection) beLoud();
+// The very last step: from here on `release.mjs sign` takes this installer. Never one that is only there to be looked at.
+if (channel === 'release' && !inspection) writeChecked(join(root, out), installer);

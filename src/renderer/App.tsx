@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { AppState, ProviderId, UiAction, UiOrigin } from '../shared/contract.ts';
-import type { HostEvent, HostInfo, LayoutRequest } from '../shared/ui-bridge.ts';
+import type { HostEvent, HostInfo, LayoutRequest, UpdateState } from '../shared/ui-bridge.ts';
 import { solidRects } from './solids.ts';
 import { bridge, params } from './bridge.ts';
 import { AppCtx, type Ctx } from './ctx.ts';
@@ -12,7 +12,7 @@ import { ActivityPanel } from './components/ActivityPanel.tsx';
 import { SettingsPanel } from './components/SettingsPanel.tsx';
 import { AddAccountPanel } from './components/AddAccountPanel.tsx';
 import { WelcomePanel } from './components/WelcomePanel.tsx';
-import { deriveToasts, ToastCard, type Toast } from './components/Toasts.tsx';
+import { deriveToasts, ToastCard, updateToast, type Toast } from './components/Toasts.tsx';
 import { isSticky } from './toastList.ts';
 import { withUi } from './uiMeta.ts';
 
@@ -78,14 +78,16 @@ function workAreaHeight(): number {
 /** How long the Add panel waits for the new account to show up in the state before it gives up. */
 const ADD_WAIT_MS = 6000;
 
-export function App({ initial, host }: { initial: AppState; host: HostInfo }) {
+export function App({ initial, initialUpdate, host }: { initial: AppState; initialUpdate: UpdateState; host: HostInfo }) {
   const [state, setState] = useState<AppState>(initial);
+  const [update, setUpdate] = useState<UpdateState>(initialUpdate);
   const forced = useMemo(forcedView, []);
   const frozen = host.frozen;
   const lang = state.settings.language;
   const t = useMemo(() => makeT(lang, true), [lang]);
 
   useEffect(() => bridge.subscribe(setState), []);
+  useEffect(() => bridge.onUpdate(setUpdate), []);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -119,7 +121,7 @@ export function App({ initial, host }: { initial: AppState; host: HostInfo }) {
   const [graceUntil, setGraceUntil] = useState(0);
   const seen = useRef<Set<string> | null>(null);
 
-  const allToasts = useMemo(() => deriveToasts(state, hidden), [state, hidden]);
+  const allToasts = useMemo(() => [...deriveToasts(state, hidden), ...updateToast(update)], [state, hidden, update]);
   const showToastsParam = params.get('toasts');
   const toasts: Toast[] = useMemo(() => {
     if (showToastsParam === '0') return [];
@@ -337,6 +339,9 @@ export function App({ initial, host }: { initial: AppState; host: HostInfo }) {
       try { await bridge.copyText(r.prompt); } catch (err) { return /copy\.[a-z_]+/.exec(String(err))?.[0] ?? 'copy.failed'; }
       return null;
     },
+    update,
+    // what comes of it arrives through onUpdate, like everything else about it
+    tellUpdater: (verb) => void bridge.update(verb),
   };
   // each region names itself as the origin of its actions (main logs it)
   const ctxFor = (origin: UiOrigin): Ctx => ({ ...ctx, dispatch: (a: UiAction, ev?: Event) => void bridge.dispatch(withUi(a, origin, ev)) });

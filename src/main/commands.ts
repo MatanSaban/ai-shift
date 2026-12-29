@@ -1,5 +1,5 @@
 // What AI-Shift does instead of starting when it is called with one of these switches:
-//   --quit         asks the running AI-Shift of this channel to quit and waits until it is gone
+//   --quit         asks the running AI-Shift of this channel to quit and waits until it has let go of the data folder
 //   --remove-hook  the same, then takes the automatic continue out of the Claude Code folder
 //   --remove-data  the same as both, then removes the data folder and the "start with Windows" entry
 // All run before Electron is ready, without window, tray or engine, and leave nothing behind. The
@@ -61,13 +61,17 @@ export interface CommandResult extends Omit<Removal, 'ok'> {
 
 const result = (): CommandResult => ({ code: EXIT.done, reason: null, links: 0, files: 0, left: [], conversations: [], foreign: [], open: [], claude: [] });
 
-/** Exists exactly as long as an AI-Shift with this data folder runs: Windows deletes it with the process. */
+/**
+ * There while an AI-Shift with this data folder runs. Windows deletes it when that one lets go of it, early in its exit:
+ * the engine has written everything by then, but on a busy PC the processes can stay for a minute and more. Whoever
+ * needs the program file itself waits for them too (installer/installer.nsh).
+ */
 const LOCK_FILE = join('electron', 'lockfile');
 const QUIT_MAX_MS = 20_000;
 const ASK_AGAIN_MS = 3_000;
 const DELETE_TRIES = 12;
 
-/** Ends a running AI-Shift. true = none is left, and this process has the lock, so none can start either. */
+/** Ends a running AI-Shift. true = none works any more, and this process has the lock, so none can start either. */
 function takeOver(h: CommandHost): boolean {
   const lock = join(h.dataDir, LOCK_FILE);
   const until = h.now() + QUIT_MAX_MS;

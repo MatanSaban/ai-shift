@@ -3,6 +3,7 @@
 import { build } from 'esbuild';
 import path from 'node:path';
 import type { AppState, UiAction } from '../../src/shared/contract.ts';
+import { NO_UPDATES, type UpdateState, type UpdateVerb } from '../../src/shared/ui-bridge.ts';
 
 class PageNode {
   localName: string;
@@ -81,6 +82,9 @@ async function bundle(components: Record<string, string>): Promise<Bundle> {
 export interface Page {
   /** what the components sent to the engine */
   sent: UiAction[];
+  /** what the updater says from the next `show` on, and what the components told it */
+  update: UpdateState;
+  told: UpdateVerb[];
   /** with `other`: opened anew, with these props */
   show(state: AppState, lang?: 'he' | 'en', other?: object): void;
   /** everything on the page, or in this part of it */
@@ -97,16 +101,19 @@ export async function openPage(component: string, file: string, props: object = 
   const m = await bundle({ [component]: file });
   const root = new PageNode('div');
   const sent: UiAction[] = [];
+  const told: UpdateVerb[] = [];
   const text = (n: PageNode): string => (n.nodeType === 3 ? String(n.data) : n.childNodes.map(text).join(n.localName === 'span' || n.localName === 'bdi' ? '' : ' ')).replace(/\s+/g, ' ');
   const walk = (n: PageNode): PageNode[] => [n, ...n.childNodes.flatMap(walk)];
-  return {
+  const page: Page = {
     sent,
+    update: NO_UPDATES,
+    told,
     show(state, lang = 'en', other) {
       if (other) {
         props = other;
         m.act(() => m.render(null, root));
       }
-      const ctx = { state, lang, t: m.makeT(lang, true), now: state.now, host: { host: 'browser', mock: 'normal', frozen: true }, dispatch: (a: UiAction) => void sent.push(a), copy: async () => {}, copyPrompt: async () => null };
+      const ctx = { state, lang, t: m.makeT(lang, true), now: state.now, host: { host: 'browser', mock: 'normal', frozen: true }, dispatch: (a: UiAction) => void sent.push(a), copy: async () => {}, copyPrompt: async () => null, update: page.update, tellUpdater: (verb: UpdateVerb) => void told.push(verb) };
       m.act(() => m.render(m.h(m.AppCtx.Provider, { value: ctx }, m.h(m[component], props)), root));
     },
     text: (part = root) => text(part).trim(),
@@ -117,4 +124,5 @@ export async function openPage(component: string, file: string, props: object = 
       m.act(() => part.onEvent.get('click')?.call(part, { type: 'click', currentTarget: part, target: part, preventDefault() {}, stopPropagation() {} }));
     },
   };
+  return page;
 }

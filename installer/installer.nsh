@@ -23,8 +23,9 @@
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define RUN_STATE_KEY "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 
-; The template leaves a copy of the installer in %LOCALAPPDATA%\<package name>-updater, for an updater. AI-Shift
-; has none (customInstall deletes the copy), and another program can own a folder of that name.
+; The template leaves a copy of the installer in %LOCALAPPDATA%\<package name>-updater, for electron-updater. AI-Shift
+; has an updater of its own (src/main/update), which needs no copy (customInstall deletes it), and another program can
+; own a folder of that name.
 !undef APP_INSTALLER_STORE_FILE
 !define APP_INSTALLER_STORE_FILE "${APP_ID}\installer.exe"
 
@@ -161,6 +162,17 @@
   Quit
 !macroend
 
+; An update (src/main/update/install.ts: --force-run) that gives up after it has asked AI-Shift to quit: the program is
+; started again when it is still there, because nobody else would do it. One that never quit is only shown by that.
+!macro startAgain
+  ${If} ${isForceRun}
+    !insertmacro isOurs $R0 "${APP_EXE}"
+    ${If} $R0 == 1
+      ${StdUtils.ExecShellAsUser} $0 "${APP_EXE}" "open" ""
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 ; The template makes the install folder before anything here runs. A folder that was there before stays, also
 ; an empty one and a link.
 !macro removeNewFolder
@@ -286,7 +298,13 @@
   ${If} ${FileExists} "${APP_EXE}"
     askToQuit:
     !insertmacro callApp "--quit" 40000
-    ; Windows allows writing to an exe only when none of its processes is left.
+    ; Windows allows writing to an exe only when none of its processes is left. After a 0 all of them are on their way
+    ; out, but on a PC that is busy it can take Windows more than a minute to clear them away: up to 3 minutes for that.
+    ; After any other answer it is 10 seconds. (As text: a comparison of numbers takes "error" and "timeout" for 0.)
+    StrCpy $R3 40
+    ${If} $R0 == "0"
+      StrCpy $R3 720
+    ${EndIf}
     StrCpy $R1 0
     ${Do}
       ClearErrors
@@ -297,8 +315,11 @@
       ${EndIf}
       Sleep 250
       IntOp $R1 $R1 + 1
-    ${LoopUntil} $R1 >= 40
+    ${LoopUntil} $R1 >= $R3
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY askToQuit
+    !ifndef BUILD_UNINSTALLER
+      !insertmacro startAgain
+    !endif
     !insertmacro giveUp
     notRunning:
   ${EndIf}
@@ -325,6 +346,23 @@
     ${If} $R2 == 0
       DeleteRegValue HKCU "${UNINSTALL_REGISTRY_KEY}" UninstallString
     ${EndIf}
+  ${EndIf}
+!macroend
+
+; The version before could not be removed, and AI-Shift has quit by now. This is the template's own answer to that
+; (handleUninstallResult in its installUtil.nsh) with two things more, both for an update: the message does not hold
+; up a silent installer, and AI-Shift is started again.
+!macro customUnInstallCheck
+  ${If} ${Errors}
+    DetailPrint `Uninstall was not successful. Not able to launch uninstaller!`
+    Return
+  ${EndIf}
+  ${If} $R0 != 0
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0" /SD IDOK
+    DetailPrint `Uninstall was not successful. Uninstaller error code: $R0.`
+    !insertmacro startAgain
+    SetErrorLevel 2
+    Quit
   ${EndIf}
 !macroend
 
@@ -355,7 +393,7 @@
   ${EndIf}
   StrCpy $launchLink "${APP_EXE}" ; what the template starts at the end: never a shortcut, which can be another program's
 
-  ; The template leaves a copy of the installer for its updater, which AI-Shift does not have.
+  ; the copy of the installer that the template leaves for electron-updater
   Delete "$LOCALAPPDATA\${APP_INSTALLER_STORE_FILE}"
   ${StdUtils.GetParentPath} $R0 "$LOCALAPPDATA\${APP_INSTALLER_STORE_FILE}"
   RMDir "$R0"

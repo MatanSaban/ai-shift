@@ -1,7 +1,8 @@
 // Which toasts to show (pure, node-testable): notices + live transfers, one toast per transfer,
 // notices merged in. Two or more desktop hand-overs to the same account that wait for the
-// user become ONE card ('awaiting_group') instead of a stack.
+// user become ONE card ('awaiting_group') instead of a stack. The card of a new version comes from the updater.
 import type { AppState, TransferInfo } from '../shared/contract.ts';
+import type { UpdateState } from '../shared/ui-bridge.ts';
 import { aboutTransfer, groupAwaiting } from './format.ts';
 
 export type Notice = AppState['notices'][number];
@@ -10,6 +11,7 @@ export type Toast =
   | { key: string; kind: 'countdown'; transfer: TransferInfo; notice: Notice | null }
   | { key: string; kind: 'awaiting'; transfer: TransferInfo; notice: Notice | null; reminder?: Notice | null }
   | { key: string; kind: 'awaiting_group'; to: string; transfers: TransferInfo[]; notices: Notice[] }
+  | { key: string; kind: 'update'; update: UpdateState }
   | { key: string; kind: 'limit' | 'threshold' | 'error' | 'info' | 'transfer'; notice: Notice };
 
 export const STICKY: Toast['kind'][] = ['countdown', 'awaiting', 'awaiting_group', 'limit', 'error', 'transfer'];
@@ -20,10 +22,12 @@ export const STICKY: Toast['kind'][] = ['countdown', 'awaiting', 'awaiting_group
  * It folds away like an info card (8 s, not while the pointer is inside); its reminder (every 30 min while
  * it waits) gives it a new key, so it comes back; the panel row keeps "Sent" / "Skip" / copy meanwhile, and
  * the target's chip / the peek carry a marker. While a move is queued behind it, the draft blocks that
- * queue: then its card stays.
+ * queue: then its card stays. A new version, or one that was installed, is told and folds away too (About keeps it);
+ * an update that is under way or did not work stays.
  */
 export function isSticky(toast: Toast): boolean {
   if (toast.kind === 'awaiting' && toast.transfer.draft) return toast.transfer.draft.behind > 0;
+  if (toast.kind === 'update') return toast.update.phase !== 'available' && toast.update.phase !== 'updated';
   return STICKY.includes(toast.kind);
 }
 
@@ -44,6 +48,14 @@ export function pendingTransfer(state: AppState, taskId: string | null, fromAcco
  */
 export function groupKey(to: string, transfers: TransferInfo[]): string {
   return `group:${to}:${transfers.map((t) => t.id).sort().join(',')}`;
+}
+
+/** Is an update under way? */
+export const updateRuns = (u: UpdateState): boolean => u.phase === 'downloading' || u.phase === 'waiting' || u.phase === 'installing';
+
+/** When there is a card is decided in main. One card from the click to the restart: its key does not follow the percent. */
+export function updateToast(u: UpdateState): Toast[] {
+  return u.card ? [{ key: `update:${updateRuns(u) ? 'runs' : u.phase}:${u.failure ?? u.version}`, kind: 'update', update: u }] : [];
 }
 
 export function deriveToasts(state: AppState, hidden: Set<string>): Toast[] {

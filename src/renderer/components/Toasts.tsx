@@ -11,8 +11,9 @@ import { allowMoves } from './AccountBits.tsx';
 import { NotStarted, OriginalNote } from './AutoContinue.tsx';
 import { askedCompany, ConsentCard, MoveWhat } from './MoveConsent.tsx';
 import { asksAboutSettings, SettingsCard } from './SeatSettings.tsx';
+import { UpdateCard } from './Update.tsx';
 
-export { deriveToasts, STICKY, isPending, pendingTransfer, type Toast } from '../toastList.ts';
+export { deriveToasts, STICKY, isPending, pendingTransfer, updateToast, type Toast } from '../toastList.ts';
 
 function Ring({ left, total }: { left: number; total: number }) {
   const r = 13;
@@ -206,6 +207,7 @@ export function ToastCard({ toast, onHide }: { toast: Toast; onHide(key: string)
   }
 
   if (toast.kind === 'awaiting_group') return <AwaitingGroupCard toast={toast} onHide={onHide} />;
+  if (toast.kind === 'update') return <UpdateCard update={toast.update} head={<Head tone="info" label={t('notice.kind.info')} at={null} />} />;
 
   if (toast.kind === 'awaiting') {
     const tr = toast.transfer;

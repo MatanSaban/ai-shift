@@ -21,8 +21,15 @@ from a terminal inside the Claude app, and do not ask Claude to start them there
 started there a private copy of your app data: whatever is installed or saved from there ends up in that copy
 only, and is missing when you start AI-Shift yourself.
 
-For a new version, start its installer in the same way: your settings and sign-ins stay. AI-Shift itself does not
-look for new versions.
+AI-Shift looks for a new version once a day and shows a card. One click downloads it, checks it and installs it; your
+settings and sign-ins stay. You can switch this off in the settings, under "About", or start a new installer by hand as
+before.
+
+Beside the installer in each release on GitHub is a file `AI-Shift-Setup-<version>.exe.sha256.txt`. To see whether your
+download arrived in one piece, open PowerShell in its folder and run `Get-FileHash AI-Shift-Setup-<version>.exe`: it has
+to show the number that stands in that file (capital or small letters make no difference). This does not tell you who
+put the installer there, because both files come from the same page. The updates inside AI-Shift are checked for that
+too, see "What is checked, and what is not".
 
 ## First run
 
@@ -48,13 +55,19 @@ A card says what AI-Shift does, what it needs and what it keeps. You can open it
 ## What it reads, keeps and hands over
 
 AI-Shift reads the Claude Code and Codex conversations on this PC, and the usage data and settings that these programs
-keep on it. It has no server, and nothing is sent to the people who made it. The Claude Code and Codex programs, which
-AI-Shift starts to get the usage numbers, connect to Anthropic and OpenAI as usual.
+keep on it. It has no server of its own, and nothing is sent to the people who made it. The Claude Code and Codex
+programs, which AI-Shift starts to get the usage numbers, connect to Anthropic and OpenAI as usual.
+
+Once a day AI-Shift gets a small file from the releases of this repository on GitHub, to see whether there is a new
+version, and after your click it downloads the installer from there. GitHub sees your IP address and which file was
+asked for, as with every download. AI-Shift sends no id and nothing about you, your accounts or your conversations; we
+see only the number of downloads that GitHub counts. With the switch in About off, none of this happens, except when you
+click "Check now".
 
 The last line of the settings is a credit that links to red-ghost.co.il. The link opens in your browser, and only when
-you click it; AI-Shift itself still contacts no server. The address of the link says that the click came from AI-Shift,
-and nothing about you or your PC. The "Source code" button in About opens the repository of AI-Shift on GitHub in the
-same way: in your browser, and only when you click it.
+you click it. Its address says that the click came from AI-Shift, and nothing about you or your PC. The "Source code"
+button in About, and "What's new" at a new version, open the pages of AI-Shift on GitHub in the same way: in your
+browser, and only when you click them.
 
 What it keeps is in `%LOCALAPPDATA%\AI-Shift`:
 
@@ -62,6 +75,7 @@ What it keeps is in `%LOCALAPPDATA%\AI-Shift`:
 - summaries of moved conversations, for 7 days: from the end of the move, or from when they were made if there was no
   move. A move that waits in a draft which you do not send is cancelled after 7 days, with those that wait behind it;
 - log files, for 14 days, and working copies of Codex conversations, which are deleted right after they were read;
+- the installer of a new version, until it has run;
 - the sign-ins you made through AI-Shift, and the Codex conversations that it opened in a terminal window;
 - for each connected Claude account its Claude settings (`settings.json`, `CLAUDE.md`), also settings that you keep for
   this account only, with up to 3 earlier versions of them for 30 days at most;
@@ -219,6 +233,11 @@ AI-Shift does not start when its program code, `resources\app.asar`, was changed
 your Windows user, so a program that runs as you can change what is in it, as with every app that is installed
 for one user.
 
+An update is installed only when it carries a valid signature. The key for it is not on GitHub, so somebody who gets
+into the GitHub account cannot send you a program through an update. The installer itself is not signed for Windows. If
+an update is cut off while it replaces the files, for example by a power failure, AI-Shift can be missing afterwards:
+run the installer again, your data is still there.
+
 Whether a conversation in the Claude app is still at work is read from the times in the files of that app. A clock that
 is set back while the Claude app runs is not noticed: a conversation that has written nothing for 15 minutes can then
 count as finished, and be moved, although it is still at work.
@@ -250,6 +269,12 @@ their checksums. The installer is not signed.
 `npm run dist` makes what is published. It stops while no publisher or copyright holder is set, and without a
 list of private strings to look for in the result (`-- --list <file>`, not part of this repository). To build the
 installer only for yourself, add `-- --for-inspection`; its name then says INSPECTION.
+
+After that the installer is signed for the updates and put on GitHub: `node scripts/release.mjs sign`, then
+`node scripts/release.mjs publish`. Only an installer whose build got to the end, with every check passed, is signed.
+The key is made once with `node scripts/release-key.mjs` and is not part of this repository. If you publish an
+edition of your own, change `REPOSITORY` in `src/shared/brand.ts` and `RELEASE_KEYS` in `src/main/update/keys.ts`: with
+the ones that are there now, it would update itself to the AI-Shift of this repository.
 
 The released app uses the Saviv typeface, the author's own design. Its files are not part of this repository;
 without them the interface uses the Windows system font, and `npm run dist` asks you to confirm that with

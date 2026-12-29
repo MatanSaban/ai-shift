@@ -12,9 +12,9 @@ function loadFonts() {
 
 async function boot() {
   loadFonts();
-  const [state, info] = await Promise.all([bridge.getState(), bridge.info()]);
+  const [state, info, update] = await Promise.all([bridge.getState(), bridge.info(), bridge.update('get')]);
   if (params.get('backdrop') === '1') document.documentElement.classList.add('has-backdrop');
-  render(<App initial={state} host={info} />, document.getElementById('root')!);
+  render(<App initial={state} initialUpdate={update} host={info} />, document.getElementById('root')!);
   document.documentElement.dataset.ready = '1';
 }
 

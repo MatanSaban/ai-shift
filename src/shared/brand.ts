@@ -59,8 +59,12 @@ export interface Brand {
   /** '' = not decided: whatever needs the address stays switched off */
   homepageUrl: string;
   repositoryUrl: string;
+  /** where new versions are looked for (src/main/update/keys.ts); '' = nowhere, so the test edition never asks */
   updateUrl: string;
 }
+
+/** The repository. Never rename it, nor the account: installed apps look for updates at this address. */
+const REPOSITORY = 'https://github.com/MatanSaban/ai-shift';
 
 export function brandOf(channel: Channel): Brand {
   const test = channel === 'test';
@@ -81,8 +85,8 @@ export function brandOf(channel: Channel): Brand {
     claudeProfile: test ? `${NAME.id}Test` : NAME.id,
     continuePlugin: `${packageName}-autocontinue`,
     homepageUrl: '',
-    repositoryUrl: 'https://github.com/MatanSaban/ai-shift',
-    updateUrl: '',
+    repositoryUrl: REPOSITORY,
+    updateUrl: test ? '' : `${REPOSITORY}/releases`,
   };
 }
 

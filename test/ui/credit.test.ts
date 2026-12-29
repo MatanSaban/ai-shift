@@ -31,7 +31,8 @@ test('main opens exactly the address of the credit', async () => {
 
 test('the other places: the data folder, the licence, the repository, and no address that was not decided', async () => {
   const o = tools();
-  for (const place of ['data', 'licence', 'homepage', 'repository']) await openPlace(place, o);
+  for (const place of ['data', 'licence', 'homepage', 'repository', 'release']) await openPlace(place, o);
+  // no `release`: the test edition looks for no new versions. Its address in the other one: update.test.ts
   assert.deepEqual(o.opened, ['path D:\\data', 'path D:\\app\\LICENSE.txt', 'web https://github.com/MatanSaban/ai-shift']);
 });
 
@@ -39,7 +40,7 @@ test('a page cannot make main open anything else: only the names of the places c
   const o = tools();
   const asked: unknown[] = [
     'https://example.com/', ADDRESS, `${ADDRESS}&x=1`, 'http://red-ghost.co.il/', 'file:///D:/x.exe', 'D:\\x.exe', 'javascript:alert(1)', 'codex://threads/new',
-    'Credit', 'credit ', 'credit https://example.com/', '', 'constructor', 'toString', '__proto__', 'hasOwnProperty',
+    'Credit', 'credit ', 'credit https://example.com/', 'release https://example.com/', 'release/v9.9.9', '', 'constructor', 'toString', '__proto__', 'hasOwnProperty',
     ['credit'], { credit: 'https://example.com/' }, { toString: () => 'credit' }, { url: 'https://example.com/' }, 0, true, null, undefined,
   ];
   for (const what of asked) await openPlace(what, o);

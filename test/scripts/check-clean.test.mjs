@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { tempDir } from '../engine/core/tmp.ts';
+import { asar } from './makeAsar.mjs';
 import { ROOT } from '../../scripts/build-env.mjs';
 import { brandOf } from '../../src/shared/brand.ts';
 
@@ -39,6 +40,12 @@ test('epochs: whole minutes and hours are found too, because usage limits end th
   assert.deepEqual(check().hits, [1, 2, 3, 4].map((n) => `test/a.test.ts:${n}  epoch that could be a real time`));
   put('test/a.test.ts', '');
   assert.equal(check().code, 0);
+});
+
+test('the address of a try (dist.mjs --update-feed) that was not taken out is found in the release output', () => {
+  put('dist/main/main.cjs', 'const feed = typeof __SHIFT_UPDATE_FEED__ > "u" ? null : __SHIFT_UPDATE_FEED__;');
+  assert.deepEqual(check('--output-only').hits, ['dist/main/main.cjs:1  developer switch SHIFT_UPDATE_FEED in the release output']);
+  fs.rmSync(path.join(tree, 'dist'), { recursive: true });
 });
 
 test('only the root folders that git ignores are left out', () => {
@@ -91,23 +98,6 @@ test('the old name: found in every form in the release output, and no name of to
   assert.deepEqual(check('--output-only').hits, ['dist/renderer/Shift.html  old name of the app in the file name']);
   fs.rmSync(path.join(tree, 'dist'), { recursive: true });
 });
-
-/** A small app.asar: { path: text }. */
-function asar(files) {
-  const root = { files: {} };
-  const bodies = [];
-  let offset = 0;
-  for (const [file, text] of Object.entries(files)) {
-    const names = file.split('/');
-    let dir = root;
-    for (const n of names.slice(0, -1)) dir = dir.files[n] ??= { files: {} };
-    dir.files[names.at(-1)] = { size: Buffer.byteLength(text), offset: String(offset) };
-    offset += Buffer.byteLength(text);
-    bodies.push(Buffer.from(text));
-  }
-  const header = Buffer.from(JSON.stringify(root));
-  return Buffer.concat([Buffer.from(Uint32Array.of(4, header.length + 8, header.length + 4, header.length).buffer), header, ...bodies]);
-}
 
 test('the old name in a packaged app: in the program file more often than in Electron, in app.asar, and in the installer beside it', () => {
   const electron = 'MZ\0 Shift+CmdOrCtrl Shift_JIS '; // the words Electron has anyway

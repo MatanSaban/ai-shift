@@ -102,6 +102,7 @@ export interface Settings {
   version: 1;
   language: 'he' | 'en';
   startWithWindows: boolean;                // default false; the installed app keeps the login item in step with it (src/main/loginItem.ts)
+  updates: { check: boolean };              // default true: look for a new version once a day (src/main/update/updater.ts); off = no request unless the user clicks "Check now"
   display: { monitor: 'primary' | number; hideOnFullscreen: boolean; revealDelayMs: number; hideDelayMs: number };
   accounts: Record<string, { label: string | null; enabled: boolean; hidden: boolean; target?: boolean }>;
   // hidden (default false): not shown in peek / bar / move menu, never a source or a target of the rules; still present in AppState.accounts so Settings can list it

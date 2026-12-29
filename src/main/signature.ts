@@ -9,6 +9,8 @@
 //   - It says who made the file, not that the file is new: an old version that the vendor signed passes. Only
 //     the first signature in the file itself counts; a program that is signed through a catalog gives null.
 //   - It runs on a worker thread of koffi: the programs are several hundred MB.
+// The same open file without a look at the signature (`loadHoldFile`) is what the installer of an update is kept with:
+// its content is compared with the signed manifest instead (update/install.ts).
 import { system32 } from '../engine/systemTools.ts';
 import type { OpenSigned, SignedFile } from '../engine/trust.ts';
 import type { Log } from './log.ts';
@@ -105,7 +107,16 @@ function finalPath(a: Api, h: number | bigint): string {
   return buf.toString('utf16le', 0, n * 2).replace(/^\\\\\?\\(?=[a-z]:\\)/i, '');
 }
 
-async function openSigned(a: Api, file: string): Promise<SignedFile> {
+/** An open file: nobody can change, replace, rename or delete it until `close`. */
+export interface HeldFile {
+  /** where the open file really is */
+  path: string;
+  close(): void;
+}
+/** Throws when the file cannot be opened like that. */
+export type HoldFile = (file: string) => HeldFile;
+
+function hold(a: Api, file: string): HeldFile & { h: number | bigint } {
   const h = a.CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, null, OPEN_EXISTING, 0, null);
   if (Number(h) === INVALID_HANDLE) throw new Error(`the file cannot be opened (error ${a.GetLastError()})`);
   let open = true;
@@ -114,7 +125,17 @@ async function openSigned(a: Api, file: string): Promise<SignedFile> {
     open = false;
   };
   try {
-    return { path: finalPath(a, h), signer: await signer(a, file, h), close };
+    return { h, path: finalPath(a, h), close };
+  } catch (e) {
+    close();
+    throw e;
+  }
+}
+
+async function openSigned(a: Api, file: string): Promise<SignedFile> {
+  const { h, path, close } = hold(a, file);
+  try {
+    return { path, signer: await signer(a, file, h), close };
   } catch (e) {
     close();
     throw e;
@@ -173,14 +194,25 @@ async function signer(a: Api, file: string, h: number | bigint): Promise<string 
   }
 }
 
-/** undefined = the check is not available; then only the installed app packages are started. */
-export function loadOpenSigned(log: Log): OpenSigned | undefined {
+/** undefined = not available; `without` = what that means, for the log. */
+function api(log: Log, without: string): Api | undefined {
   if (process.platform !== 'win32') return undefined;
   try {
-    const api = (loaded ??= load());
-    return (file) => openSigned(api, file);
+    return (loaded ??= load());
   } catch (e) {
-    log('warn', 'signatures cannot be read: only the installed app packages are started', { error: String(e) });
+    log('warn', without, { error: String(e) });
     return undefined;
   }
+}
+
+/** undefined = the check is not available; then only the installed app packages are started. */
+export function loadOpenSigned(log: Log): OpenSigned | undefined {
+  const a = api(log, 'signatures cannot be read: only the installed app packages are started');
+  return a && ((file) => openSigned(a, file));
+}
+
+/** For the installer of an update (update/install.ts). undefined = not available; then no update is installed. */
+export function loadHoldFile(log: Log): HoldFile | undefined {
+  const a = api(log, 'files cannot be held: no update is installed');
+  return a && ((file) => hold(a, file));
 }

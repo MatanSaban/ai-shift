@@ -63,6 +63,16 @@ test('the permission mode of a moved session: it asks, unless the user chose oth
   assert.equal(mergeSettings(s, { transfer: { cliPermissionMode: 'dontAsk' } }).transfer.cliPermissionMode, 'plan');
 });
 
+test('looking for new versions: on by default, also in a file from before it existed; a wrong value changes nothing', () => {
+  const stored = (more: object): boolean => loadSettings(JSON.parse(JSON.stringify({ version: 1, language: 'en', transfer: { onLimit: 'auto' }, ...more }))).updates.check;
+  for (const nothing of [{}, { updates: null }, { updates: true }, { updates: [] }, { updates: 'off' }, { updates: {} }, { updates: { check: 'false' } }, { updates: { check: 0 } }, { updates: { check: null } }]) assert.equal(stored(nothing), true, JSON.stringify(nothing));
+  assert.equal(stored({ updates: { check: false, url: 'https://example.com' } }), false);
+  // switched off stays off, whatever else is changed or wrong
+  const off = mergeSettings(defaultSettings(), { updates: { check: false } });
+  for (const patch of [{ language: 'he' }, { updates: {} }, { updates: { check: 'yes' } }, { updates: null }, null]) assert.deepEqual(mergeSettings(off, patch).updates, { check: false }, JSON.stringify(patch));
+  assert.deepEqual(mergeSettings(off, { updates: { check: true, channel: 'beta' } }).updates, { check: true }, 'nothing unknown gets in');
+});
+
 test('mergeSettings: accounts merge per id; enabled defaults to true', () => {
   let s = mergeSettings(defaultSettings(), { accounts: { 'claude:aaaa': { label: '  Main  ' }, 'claude:bbbb': { enabled: false }, bad: 5 } });
   assert.deepEqual(s.accounts['claude:aaaa'], { label: 'Main', enabled: true, hidden: false, target: false });

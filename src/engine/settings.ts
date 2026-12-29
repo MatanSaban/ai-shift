@@ -16,6 +16,7 @@ export function defaultSettings(language: Settings['language'] = 'en'): Settings
     version: 1,
     language,
     startWithWindows: false,
+    updates: { check: true },
     display: { monitor: 'primary', hideOnFullscreen: true, revealDelayMs: 120, hideDelayMs: 450 },
     accounts: {},
     transfer: {
@@ -61,6 +62,7 @@ export function mergeSettings(base: Settings, patch: unknown): Settings {
 
   if (patch.language !== undefined) out.language = oneOf(patch.language, ['he', 'en'] as const, out.language);
   out.startWithWindows = bool(patch.startWithWindows, out.startWithWindows);
+  if (isObj(patch.updates)) out.updates.check = bool(patch.updates.check, out.updates.check);
 
   if (isObj(patch.display)) {
     const d = patch.display;

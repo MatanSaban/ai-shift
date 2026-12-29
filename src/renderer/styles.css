@@ -701,6 +701,11 @@ option { background: var(--surface); color: var(--text); }
 .about .fold__label { font-size: 12.5px; }
 .about__actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 
+/* new versions: the lines in About (its card is a toast) */
+.updates { margin-top: 6px; }
+.updates__actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.updates__actions:empty { display: none; }
+
 /* the credit: the last line of the settings, one link */
 .credit { display: flex; justify-content: center; padding-top: 8px; }
 .credit__link {

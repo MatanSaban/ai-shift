@@ -10,6 +10,7 @@ import { FUSES, installerScript } from '../../scripts/after-pack.mjs';
 import { ROOT } from '../../scripts/build-env.mjs';
 import { releaseProblem } from '../../scripts/release-gate.mjs';
 import { EXIT } from '../../src/main/commands.ts';
+import { INSTALLER_ARGS } from '../../src/main/update/install.ts';
 import { makeT } from '../../src/renderer/i18n.ts';
 import { brandOf, PUBLISHER_PLACEHOLDER } from '../../src/shared/brand.ts';
 
@@ -82,10 +83,62 @@ test('the installer script has no recursive delete, kills nothing and never name
 
 test('the installer starts no program without the proof that it is ours', () => {
   const starts = installer.filter((l) => /\b(nsExec::|ExecDos::|Exec|ExecWait|ExecShell|ExecShellWait|CreateProcess)/.test(l));
-  assert.deepEqual(starts, [`nsExec::Exec /TIMEOUT=\${TIMEOUT} '"\${APP_EXE}" \${SWITCH}'`]);
-  assert.deepEqual(macro(installer, 'callApp').slice(0, 3), ['!insertmacro isOurs $R0 "${APP_EXE}"', '${If} $R0 == 1', starts[0]]);
+  assert.deepEqual(starts, [`nsExec::Exec /TIMEOUT=\${TIMEOUT} '"\${APP_EXE}" \${SWITCH}'`, '${StdUtils.ExecShellAsUser} $0 "${APP_EXE}" "open" ""']);
+  const proof = ['!insertmacro isOurs $R0 "${APP_EXE}"', '${If} $R0 == 1'];
+  assert.deepEqual(macro(installer, 'callApp').slice(0, 3), [...proof, starts[0]]);
+  assert.deepEqual(macro(installer, 'startAgain'), ['${If} ${isForceRun}', ...proof, starts[1], '${EndIf}', '${EndIf}']);
   assert.ok(macro(installer, 'isOurs').some((l) => l.includes('"${APP_ID}"')), 'by the app id, not by a name');
   assert.deepEqual(macro(installer, 'customInit'), ['!insertmacro refuseDeleteAppData', '!insertmacro refuseWrongFolder', '!insertmacro refuseForeignFolder']);
+});
+
+test('an update that gives up after it asked AI-Shift to quit starts it again; nothing else does, and no uninstaller', () => {
+  assert.equal(installer.filter((l) => l === '!insertmacro startAgain').length, 2, 'here, and in customUnInstallCheck');
+  const body = macro(installer, 'customCheckAppRunning');
+  const at = body.indexOf('!insertmacro startAgain');
+  assert.deepEqual(body.slice(at - 2, at + 4), [
+    'MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY askToQuit',
+    '!ifndef BUILD_UNINSTALLER', '!insertmacro startAgain', '!endif', '!insertmacro giveUp', 'notRunning:',
+  ]);
+  assert.ok(body.indexOf('!insertmacro callApp "--quit" 40000') < at, 'only after it was asked to quit');
+  // what the updater starts it with, and what the installer looks for (electron-builder makes ${isForceRun} of it)
+  assert.deepEqual(INSTALLER_ARGS, ['/S', '--force-run']);
+});
+
+test('an AI-Shift that said it quits gets three minutes until its processes are gone; after any other answer it is ten seconds', () => {
+  const body = macro(installer, 'customCheckAppRunning');
+  const from = body.indexOf('askToQuit:');
+  const pause = 250;
+  assert.deepEqual(body.slice(from, from + 18), [
+    'askToQuit:', '!insertmacro callApp "--quit" 40000',
+    `StrCpy $R3 ${10_000 / pause}`,
+    `\${If} $R0 == "${EXIT.done}"`, // as text: "=" takes the "error" and the "timeout" of nsExec for 0
+    `StrCpy $R3 ${(3 * 60_000) / pause}`,
+    '${EndIf}',
+    'StrCpy $R1 0', '${Do}', 'ClearErrors', 'FileOpen $R2 "${APP_EXE}" a', '${IfNot} ${Errors}', 'FileClose $R2', 'Goto notRunning', '${EndIf}',
+    `Sleep ${pause}`, 'IntOp $R1 $R1 + 1', '${LoopUntil} $R1 >= $R3',
+    'MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY askToQuit',
+  ]);
+});
+
+test('so does an update that gives up because the version before could not be removed; without --force-run it is what the template does', () => {
+  const template = fs.readFileSync(path.join(ROOT, 'node_modules', 'app-builder-lib', 'templates', 'nsis', 'include', 'installUtil.nsh'), 'utf8').split('\n').map((l) => l.trim()).filter(Boolean);
+  const handler = template.slice(template.indexOf('Function handleUninstallResult'));
+  const its = handler.slice(0, handler.indexOf('FunctionEnd'));
+  // this is where the template asks for it, instead of its own answer
+  const asks = its.indexOf('!ifmacrodef customUnInstallCheck');
+  assert.deepEqual(its.slice(asks - 1, asks + 4), ['${if} "$rootKey_uninstallResult" == "SHELL_CONTEXT"', '!ifmacrodef customUnInstallCheck', '!insertmacro customUnInstallCheck', 'Return', '!endif']);
+  const own = its.slice(its.indexOf('IfErrors 0 +3'));
+  assert.deepEqual(own, [
+    'IfErrors 0 +3', 'DetailPrint `Uninstall was not successful. Not able to launch uninstaller!`', 'Return',
+    '${if} $R0 != 0', 'MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0"', 'DetailPrint `Uninstall was not successful. Uninstaller error code: $R0.`', 'SetErrorLevel 2', 'Quit', '${endif}',
+  ], 'another version of the template: compare customUnInstallCheck with it again');
+
+  const body = macro(installer, 'customUnInstallCheck');
+  assert.deepEqual(body.slice(0, 4), ['${If} ${Errors}', own[1], own[2], '${EndIf}']);
+  const [message, start] = [body.findIndex((l) => l.startsWith('MessageBox ')), body.indexOf('!insertmacro startAgain')];
+  assert.equal(body[message], `${own[4]} /SD IDOK`, 'the same message, that nobody has to close in a silent installer');
+  assert.ok(start > message && start > body.indexOf(own[5]), 'last: it uses $R0, which holds the code until then');
+  assert.deepEqual(body.slice(4).filter((_, i) => i + 4 !== start).map((l) => l.replace(' /SD IDOK', '').toLowerCase()), own.slice(3).map((l) => l.toLowerCase()), 'and nothing else');
 });
 
 test('an uninstall takes the automatic continue out of Claude Code, whatever the answer about the data was; an update keeps it', () => {
