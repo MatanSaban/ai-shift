@@ -203,6 +203,9 @@ interface EngineFile {
 }
 
 const ACTIVITY_CAP = 200;
+/** Changes that come together go to the page in one state; in a countdown the next one is asked for this long after it. */
+const EMIT_MS = 50;
+const COUNT_MS = 150;
 
 /** A hand-over the provider answered `running` (a terminal window) counts as done after this. */
 export const OPENED_DONE_MS = 10_000;
@@ -312,6 +315,7 @@ export function createEngine(opts: EngineOptions): Engine {
   let cached: AppState | null = null;
   let tickTimer: NodeJS.Timeout | null = null;
   let emitTimer: NodeJS.Timeout | null = null;
+  let countTimer: NodeJS.Timeout | null = null;
   let saveTimer: NodeJS.Timeout | null = null;
   let started = false;
   /** the rules wait until EVERY provider finished start(): before that a provider that is still
@@ -356,7 +360,12 @@ export function createEngine(opts: EngineOptions): Engine {
       for (const l of listeners) {
         try { l(s); } catch (err) { log('warn', 'listener threw', errText(err)); }
       }
-    }, 50);
+      // The page has no clock of its own, it counts with the `now` of the last state it got. So while a countdown runs
+      // the next state follows by itself, soon enough that every second is on the card, and in time. No file is written.
+      if (countTimer || !transfers.some((tr) => tr.info.state === 'countdown' && tr.info.startsAt !== null && tr.info.startsAt > now())) return;
+      countTimer = setTimeout(() => { countTimer = null; markDirty(); }, COUNT_MS);
+      countTimer.unref?.();
+    }, EMIT_MS);
     emitTimer.unref?.();
   }
 
@@ -651,15 +660,10 @@ export function createEngine(opts: EngineOptions): Engine {
     }
   }
 
-  /**
-   * The page has no clock of its own, it counts with the `now` of the last state it got. So while a countdown runs it
-   * gets a state with every tick, and otherwise one a minute ("5 min ago"), also when nothing else changes.
-   */
+  /** The page gets a state once a minute ("5 min ago"), also when nothing changes; in a countdown see markDirty. */
   function tick(): void {
     runRules();
-    const t = now();
-    const counts = transfers.some((tr) => tr.info.state === 'countdown' && tr.info.startsAt !== null && tr.info.startsAt > t);
-    if (counts || (cached && Math.abs(t - cached.now) >= 60_000)) markDirty();
+    if (cached && Math.abs(now() - cached.now) >= 60_000) markDirty();
   }
 
   // ---- transfers ---------------------------------------------------------------------------
@@ -1533,7 +1537,8 @@ export function createEngine(opts: EngineOptions): Engine {
     );
     if (saveTimer) clearTimeout(saveTimer);
     if (emitTimer) clearTimeout(emitTimer);
-    saveTimer = emitTimer = null;
+    if (countTimer) clearTimeout(countTimer);
+    saveTimer = emitTimer = countTimer = null;
     saveNow();
   }
 

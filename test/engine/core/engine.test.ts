@@ -202,6 +202,53 @@ test('the page gets a state every second of a countdown, and one a minute when n
   await engine.stop();
 });
 
+test('every second of a countdown is shown once and in time, also with timers that are a little late', async (t) => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ transfer: { onLimit: 'auto', countdownSec: 20 } }));
+  let now = Date.UTC(2026, 11, 5, 12, 0, 0);
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const settle = () => new Promise((r) => setImmediate(r));
+  const P = fake('claude', [account('claude:aaaa', { tasks: [stopped('t1', 'claude:aaaa', now - MIN)] }), account('claude:bbbb')]);
+  const engine = createEngine({ dataDir: dir, env: {}, now: () => now, launcher: createRecordingLauncher(), providers: [spec(P)] });
+  let states = 0;
+  let shown: number | null = null; // what the ring on the card shows
+  const left: number[] = [];
+  engine.subscribe((s) => {
+    states++;
+    const tr = s.transfers[0];
+    if (tr?.state !== 'countdown') return;
+    shown = Math.ceil((tr.startsAt! - s.now) / 1000);
+    if (shown !== left.at(-1)) left.push(shown);
+  });
+  await engine.start();
+  const startsAt = engine.getState().transfers[0].startsAt!;
+  assert.equal(startsAt, now + 20_000);
+
+  /** 100 ms go by; the timers have run for 95 of them */
+  const step = async () => {
+    now += 100;
+    for (let i = 0; i < 19; i++) t.mock.timers.tick(5);
+    await settle();
+  };
+  let late = 0;
+  let most = 0;
+  while (now + 100 < startsAt) {
+    await step();
+    late = shown === Math.ceil((startsAt - now) / 1000) ? 0 : late + 100;
+    most = Math.max(most, late);
+  }
+  assert.deepEqual(left, Array.from({ length: 20 }, (_, i) => 20 - i));
+  assert.ok(most <= 300, `a number stood ${most} ms too long`);
+
+  // the move began: the page gets no more states than before
+  for (let i = 0; i < 20; i++) await step();
+  assert.equal(engine.getState().transfers[0].state, 'awaiting_user');
+  const quiet = states;
+  for (let i = 0; i < 100; i++) await step();
+  assert.equal(states, quiet, '10 s without a countdown');
+  await engine.stop();
+});
+
 test('auto: cancel inside the countdown means it never runs', async () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ transfer: { onLimit: 'auto', countdownSec: 20 } }));
