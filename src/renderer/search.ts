@@ -20,15 +20,19 @@ export function titleMatches(title: string, words: string[]): boolean {
   return words.every((w) => text.includes(w));
 }
 
+/** What a reader takes for one letter: with its accents and points, an emoji with all of its parts. */
+const letters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
 /**
- * The title in pieces; `hit` = the words were found there. Together the pieces are the title as it is. Where the
- * compared text has another length than the title, the places in it are not those of the title: nothing is marked.
+ * The title in pieces; `hit` = the words were found there. Together the pieces are the title as it is. The compared
+ * text can be shorter than the title, so each place in it leads back to its letter, and a letter is marked as a whole.
  */
 export function titleParts(title: string, words: string[]): Array<{ text: string; hit: boolean }> {
   const text = words.length > 0 ? fold(title) : '';
-  if (text === '' || text.length !== title.length) return [{ text: title, hit: false }];
+  if (text === '') return [{ text: title, hit: false }];
+  const places = [...letters.segment(title)].flatMap(({ segment, index }) => Array.from({ length: fold(segment).length }, () => [index, index + segment.length]));
   const hits = new Uint8Array(title.length);
-  for (const w of words) for (let at = text.indexOf(w); at !== -1; at = text.indexOf(w, at + 1)) hits.fill(1, at, at + w.length);
+  for (const w of words) for (let at = text.indexOf(w); at !== -1; at = text.indexOf(w, at + 1)) hits.fill(1, places[at][0], places[at + w.length - 1][1]);
   const parts: Array<{ text: string; hit: boolean }> = [];
   for (let from = 0, i = 1; i <= title.length; i++) {
     if (i < title.length && hits[i] === hits[from]) continue;

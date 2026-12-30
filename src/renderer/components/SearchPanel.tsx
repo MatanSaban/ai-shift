@@ -12,6 +12,8 @@ import { SearchField } from './SearchField.tsx';
 export function SearchPanel({ phase, onClose, onAdd }: { phase: string; onClose(): void; onAdd(): void }) {
   const { t, state } = useApp();
   const [query, setQuery] = useState('');
+  // the marked conversations of each account: other words can take its list away and bring it back
+  const [marks, setMarks] = useState<Record<string, string[]>>({});
   const words = searchWords(query);
   const found = words.length === 0 ? [] : visibleAccounts(state)
     .map((account) => ({ account, tasks: account.tasks.filter((x) => titleMatches(x.title, words)) }))
@@ -41,7 +43,7 @@ export function SearchPanel({ phase, onClose, onAdd }: { phase: string; onClose(
         {words.length > 0 && found.length === 0 ? <div class="empty" role="status" data-act="search-none">{t('search.none')}</div> : null}
         {found.map(({ account, tasks }) => (
           <div class="found__account" key={account.id} data-account={account.id}>
-            <TaskList account={account} tasks={tasks} words={words} title={<><Dot health={account.health} /><Bdi>{accountLabel(state, account.id)}</Bdi></>} onAdd={onAdd} />
+            <TaskList account={account} tasks={tasks} words={words} marks={[marks[account.id] ?? [], (ids) => setMarks({ ...marks, [account.id]: ids })]} title={<><Dot health={account.health} /><Bdi>{accountLabel(state, account.id)}</Bdi></>} onAdd={onAdd} />
           </div>
         ))}
       </div>

@@ -10,8 +10,12 @@ import './search.css';
 export function SearchField({ value, onInput, label, start = false }: { value: string; onInput(value: string): void; label: string; start?: boolean }) {
   const { t, typing, clearSearch } = useApp();
   const input = useRef<HTMLInputElement>(null);
+  const inUse = useRef(typing);
+  inUse.current = typing;
   useEffect(() => {
     if (start) input.current?.focus();
+    // the field can go while it is in use: with the last conversation of the account
+    return () => inUse.current(false);
   }, []);
   // Escape empties the field first (App.tsx); set before the next key can arrive
   useLayoutEffect(() => {
@@ -21,7 +25,18 @@ export function SearchField({ value, onInput, label, start = false }: { value: s
     };
   }, [value]);
   return (
-    <div class="search" role="search">
+    <div
+      class="search"
+      role="search"
+      // the glass and the edge belong to the field: a press there puts the caret into it
+      onMouseDown={(e) => {
+        if ((e.target as Element).closest('button')) return;
+        typing(true);
+        if (e.target === input.current) return;
+        e.preventDefault();
+        input.current?.focus();
+      }}
+    >
       <IconSearch size={14} />
       <input
         ref={input}
@@ -36,7 +51,6 @@ export function SearchField({ value, onInput, label, start = false }: { value: s
         dir={value === '' ? undefined : 'auto'}
         autocomplete="off"
         spellcheck={false}
-        onMouseDown={() => typing(true)}
         onInput={(e) => onInput((e.currentTarget as HTMLInputElement).value)}
       />
       {value === '' ? null : (

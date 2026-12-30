@@ -120,6 +120,8 @@ export function App({ initial, initialUpdate, host }: { initial: AppState; initi
   // the panel whose search field is in use (the same); another panel starts without the keyboard, the search itself with it
   const [typingIn, setTypingIn] = useState<PanelKind | null>(panel?.kind === 'search' ? panel : null);
   const clearSearch = useRef<(() => void) | null>(null);
+  // the last press began in the search field or on the pencil of the name
+  const pressedIn = useRef(false);
   // account.add sent, waiting for the new account to appear
   const [addBusy, setAddBusy] = useState(false);
   const pendingAdd = useRef<{ provider: ProviderId; known: Set<string>; notices: Set<string> } | null>(null);
@@ -220,7 +222,7 @@ export function App({ initial, initialUpdate, host }: { initial: AppState; initi
       }
     });
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') onEscape();
+      if (ev.key === 'Escape' && !ev.repeat) onEscape(); // held down it is one Escape
     };
     // A press outside the opaque parts (transparent gaps, or anywhere else in a browser) closes the panel.
     const onDown = (ev: MouseEvent) => {
@@ -352,7 +354,8 @@ export function App({ initial, initialUpdate, host }: { initial: AppState; initi
     update,
     // what comes of it arrives through onUpdate, like everything else about it
     tellUpdater: (verb) => void bridge.update(verb),
-    typing: (on) => setTypingIn(on ? panel : null),
+    // a field that goes gives back only what its own panel has: the next panel may have the keyboard already
+    typing: (on) => setTypingIn((cur) => (on ? panel : cur === panel ? null : cur)),
     clearSearch,
   };
   // each region names itself as the origin of its actions (main logs it)
@@ -383,8 +386,12 @@ export function App({ initial, initialUpdate, host }: { initial: AppState; initi
           // A click beside the search field gives the keyboard back to the window the user was in, as leaving the name
           // editor does: an app that the click opens then does not close the panel. Not a "click" of the keyboard
           // (detail 0): it goes on from there. The bar opens panels, the pencil the name editor: they decide themselves.
+          // A selection that is dragged out of the field ends as a click beside it: there it counts where it began.
+          onMouseDown={(e) => {
+            pressedIn.current = (e.target as Element).closest('.search, .name-edit') !== null;
+          }}
           onClick={(e) => {
-            if (e.detail > 0 && !(e.target as Element).closest('.search, .name-edit, .bar')) setTypingIn(null);
+            if (e.detail > 0 && !pressedIn.current && !(e.target as Element).closest('.search, .name-edit, .bar')) setTypingIn(null);
           }}
         >
           <div class="sheet__top">

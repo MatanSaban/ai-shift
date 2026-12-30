@@ -363,15 +363,17 @@ function PendingBody({ account }: { account: AccountState }) {
 
 /**
  * The conversations of one account under their heading, with marking where something waits. `tasks` = the ones a search
- * leaves of them (else all), `words` = what it looks for; `children` stand between the heading and the list.
+ * leaves of them (else all), `words` = what it looks for; `children` stand between the heading and the list. `marks`
+ * = the marked ones and their setter, where they outlive this list.
  */
-export function TaskList({ account, tasks, words, title, children, onAdd, initialMenu, initialMark }: { account: AccountState; tasks: TaskState[]; words: string[]; title: ComponentChildren; children?: ComponentChildren; onAdd(): void; initialMenu?: string | null; initialMark?: string | null }) {
+export function TaskList({ account, tasks, words, title, children, onAdd, initialMenu, initialMark, marks }: { account: AccountState; tasks: TaskState[]; words: string[]; title: ComponentChildren; children?: ComponentChildren; onAdd(): void; initialMenu?: string | null; initialMark?: string | null; marks?: [string[], (ids: string[]) => void] }) {
   const { t, now, state, dispatch } = useApp();
   const [menu, setMenu] = useState<string | null>(initialMenu ?? null);
   // marked conversations, kept per panel (the panel is keyed by account: another account or a
   // closed panel starts empty); what no longer waits here drops out
   const waiting = waitingHere(state, account);
-  const [marked, setMarked] = useState<string[]>(() => (initialMark ? waiting.slice(0, /^\d+$/.test(initialMark) ? Number(initialMark) : undefined) : []));
+  const own = useState<string[]>(() => (initialMark ? waiting.slice(0, /^\d+$/.test(initialMark) ? Number(initialMark) : undefined) : []));
+  const [marked, setMarked] = marks ?? own;
   const liveMarked = marked.filter((id) => waiting.includes(id));
   // a search leaves the marks as they are (the bar below counts them all); "mark all" is about what it shows
   const waitingShown = waiting.filter((id) => tasks.some((x) => x.id === id));

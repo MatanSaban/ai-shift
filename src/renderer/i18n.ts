@@ -690,10 +690,10 @@ const he = {
   'search.title': 'חיפוש שיחות',
   'search.placeholder': 'חיפוש לפי כותרת השיחה',
   'search.label.account': 'חיפוש לפי כותרת בשיחות של החשבון הזה',
-  'search.label.all': 'חיפוש לפי כותרת בשיחות של כל החשבונות',
+  'search.label.all': 'חיפוש לפי כותרת בשיחות שמופיעות בחשבונות',
   'search.clear': 'ניקוי החיפוש',
-  'search.hint': 'אפשר להקליד מילה אחת או יותר מהכותרת. החיפוש הוא בשיחות של כל החשבונות, ורק בכותרות שלהן.',
-  'search.none': 'אין שיחה שמתאימה לחיפוש',
+  'search.hint': 'אפשר להקליד מילה אחת או יותר מהכותרת. החיפוש הוא רק בכותרות, ורק בשיחות שמופיעות ברשימות של החשבונות.',
+  'search.none': 'אין שיחה שמתאימה לחיפוש בין השיחות שמופיעות ברשימות',
 };
 
 export type Key = keyof typeof he;
@@ -1374,10 +1374,10 @@ const en: Record<Key, string> = {
   'search.title': 'Search conversations',
   'search.placeholder': 'Search by conversation title',
   'search.label.account': 'Search the conversations of this account by title',
-  'search.label.all': 'Search the conversations of all accounts by title',
+  'search.label.all': 'Search the conversations listed in the accounts by title',
   'search.clear': 'Clear search',
-  'search.hint': 'Type one or more words of the title. The search covers the conversations of all accounts, and only their titles.',
-  'search.none': 'No conversation fits the search',
+  'search.hint': 'Type one or more words of the title. The search covers titles only, and only the conversations listed in the accounts.',
+  'search.none': 'No listed conversation fits the search',
 };
 
 const dicts: Record<Lang, Record<Key, string>> = { he, en };

@@ -64,9 +64,15 @@ test('the found words are marked, and the pieces are always the whole title', ()
   assert.equal(marked('banana', 'ana'), 'b[anana]', 'found places that overlap');
   assert.equal(marked('widget', 'wid get'), '[widget]', 'found places that touch');
   assert.equal(marked('plain', ''), 'plain');
-  // the compared text has other places here: found, but not marked
-  assert.ok(matches('שָׁלוֹם עולם', 'עולם'));
-  assert.deepEqual(parts('שָׁלוֹם עולם', 'עולם'), [{ text: 'שָׁלוֹם עולם', hit: false }]);
+  // titles that are longer than what is compared: a letter keeps its points and accents, an emoji its parts
+  assert.equal(marked('❤\uFE0F Health log', 'health'), '❤\uFE0F [Health] log');
+  assert.equal(marked('\u200Fכלי\u200E עזר \u202Blist\u202C', 'עזר LIST'), '\u200Fכלי\u200E [עזר] \u202B[list]\u202C');
+  assert.equal(marked('שָׁלוֹם עולם', 'עולם'), 'שָׁלוֹם [עולם]');
+  assert.equal(marked('שָׁלוֹם עולם', 'שלום'), '[שָׁלוֹם] עולם');
+  assert.equal(marked('Cafe\u0301 menu', 'cafe menu'), '[Cafe\u0301] [menu]');
+  assert.equal(marked('Cafe\u0301 menu', 'caf'), '[Caf]e\u0301 menu');
+  assert.equal(marked('Café menu', 'cafe\u0301'), '[Café] menu');
+  assert.equal(marked('to the 👨\u200D👩\u200D👧 trip', '👩 trip'), 'to the [👨\u200D👩\u200D👧] [trip]');
   for (const s of SCENARIOS.map(stateOf)) for (const { title } of s.accounts.flatMap((a) => a.tasks)) {
     for (const query of ['', 'a', 'ה', 'the ל', title]) assert.equal(parts(title, query).map((p) => p.text).join(''), title);
   }
@@ -230,6 +236,21 @@ test('the bar always has the button of the search, also without an account', asy
   }
 });
 
+test('all accounts: other words can take an account out of the list, its marks are there when it comes back', async () => {
+  const s = createMockEngine('handoffs', { frozen: true, continueRoute: 'P' }).getState();
+  const waiting = accountOf(s, ACC_A).tasks.find((x) => s.transfers.some((tr) => tr.toAccountId === ACC_A && tr.taskId === x.id && tr.canStart))!;
+  const p = await searchPanel();
+  p.show(s);
+  p.type(field(p), waiting.title);
+  p.click(p.all('mark-waiting')[0]);
+  p.type(field(p), 'penguin');
+  assert.deepEqual([groups(p), p.all('markbar').length], [[], 0]);
+  p.type(field(p), waiting.title);
+  p.click(p.all('continue-marked')[0]);
+  assert.deepEqual(p.sent, [{ type: 'tasks.continue', accountId: ACC_A, taskIds: [waiting.id] }]);
+  assert.equal(p.all('markbar').length, 0);
+});
+
 // ---- in the browser, with a stand-in for the app behind the page: it keeps everything the page hands over -----
 
 const ROOT = resolve(import.meta.dirname, '..', '..');
@@ -239,7 +260,7 @@ const CHROME = [
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
 ].find((p) => p && existsSync(p));
 
-test('in the browser: Escape, the keyboard, a mouse that leaves, and nothing typed leaves the page', { skip: !CHROME ? 'no Chrome / Edge' : false, timeout: 120_000 }, async (t) => {
+test('in the browser: Escape, the keyboard, a mouse that leaves, and nothing typed leaves the page', { skip: !CHROME ? 'no Chrome / Edge' : false, timeout: 240_000 }, async (t) => {
   const { createServer } = await import('vite');
   const { chromium } = await import('playwright-core');
   const cacheDir = mkdtempSync(join(tmpdir(), 'shift-search-vite-'));
@@ -258,12 +279,14 @@ test('in the browser: Escape, the keyboard, a mouse that leaves, and nothing typ
   await page.addInitScript(({ state, update }) => {
     const calls: Array<[string, any]> = [];
     const host: Array<(e: object) => void> = [];
+    const pages: Array<(s: object) => void> = [];
     const keep = (name: string) => async (what: any) => void calls.push([name, what]);
     Object.assign(window, {
       calls,
       tell: (e: object) => host.forEach((f) => f(e)),
+      show: (s: object) => pages.forEach((f) => f(s)),
       shift: {
-        getState: async () => state, subscribe: () => () => {}, info: async () => ({ host: 'browser', mock: null, frozen: false, welcome: false }), displays: async () => [],
+        getState: async () => state, subscribe: (f: (s: object) => void) => { pages.push(f); return () => {}; }, info: async () => ({ host: 'browser', mock: null, frozen: false, welcome: false }), displays: async () => [],
         dispatch: keep('dispatch'), layout: keep('layout'), copyText: keep('copy'), open: keep('open'),
         onHostEvent: (f: (e: object) => void) => { host.push(f); return () => {}; },
         update: async () => update, onUpdate: () => () => {},
@@ -276,6 +299,7 @@ test('in the browser: Escape, the keyboard, a mouse that leaves, and nothing typ
   type Call = [string, any];
   const calls = (): Promise<Call[]> => page.evaluate(() => (window as unknown as { calls: Call[] }).calls);
   const tell = (e: object): Promise<void> => page.evaluate((e) => (window as unknown as { tell(e: object): void }).tell(e), e);
+  const show = (s: AppState): Promise<void> => page.evaluate((s) => (window as unknown as { show(s: object): void }).show(s), s);
   const act = (name: string) => page.locator(`[data-act="${name}"]`);
   const input = act('search-field');
   const keyboard = async (): Promise<boolean[]> => (await calls()).filter(([name]) => name === 'layout').map(([, x]) => (x as LayoutRequest).focusable);
@@ -371,6 +395,60 @@ test('in the browser: Escape, the keyboard, a mouse that leaves, and nothing typ
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => document.querySelectorAll('.task').length === 4);
   assert.equal(await input.inputValue(), '');
+  await page.keyboard.press('Escape');
+  await closed();
+
+  // a selection that is dragged out of the field leaves it the keyboard
+  await mouse(true);
+  await act('search').click();
+  await input.waitFor();
+  await page.keyboard.type('museum');
+  await page.locator('.found .task').waitFor();
+  const at = (await input.boundingBox())!;
+  const dragged = (await keyboard()).length;
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height + 40, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  assert.deepEqual([(await keyboard()).slice(dragged).includes(false), await focused()], [false, 'search-field']);
+
+  // a press on the glass, or on the edge of the field, is a press on the field
+  for (const press of [() => page.locator('.search svg').first().click(), () => page.locator('.search').click({ position: { x: 3, y: 5 } })]) {
+    await page.locator('.panel--search h2').click();
+    await waitKeyboard(false, 'a click beside the field');
+    await press();
+    await waitKeyboard(true, 'a press on the glass or the edge');
+    assert.equal(await focused(), 'search-field');
+  }
+
+  // Escape that is held down empties the field, and does not close the panel too
+  assert.equal(await input.inputValue(), 'museum');
+  for (let i = 0; i < 3; i++) await page.keyboard.down('Escape');
+  await page.keyboard.up('Escape');
+  await page.waitForTimeout(400);
+  assert.deepEqual([await input.count(), await input.inputValue()], [1, '']);
+
+  // the field goes with the last conversation of the account, and gives the keyboard back; the search takes it from a field in use
+  await page.locator(`.bar [data-account="${ACC_A}"]`).click();
+  await waitKeyboard(false, 'from the search to an account');
+  await input.click();
+  await waitKeyboard(true, 'the field of an account, again');
+  const none = structuredClone(state);
+  accountOf(none, ACC_A).tasks = [];
+  await show(none);
+  await input.waitFor({ state: 'detached' });
+  await waitKeyboard(false, 'the field is gone');
+  await show(state);
+  await input.waitFor();
+  await page.waitForTimeout(400);
+  assert.equal((await keyboard()).at(-1), false, 'a field that comes back is not in use');
+  await input.click();
+  await waitKeyboard(true, 'the field that came back');
+  await act('search').click();
+  await act('search-hint').waitFor();
+  await page.waitForTimeout(400);
+  assert.deepEqual([(await keyboard()).at(-1), await focused()], [true, 'search-field']);
   await page.keyboard.press('Escape');
   await closed();
 
