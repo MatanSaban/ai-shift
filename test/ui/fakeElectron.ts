@@ -2,7 +2,7 @@
 // Import this file first, then load the class under test with a dynamic import.
 import { registerHooks } from 'node:module';
 import type { Log } from '../../src/main/log.ts';
-import type { WidgetWindow as WidgetWindowType } from '../../src/main/widgetWindow.ts';
+import type { PointerInput, WidgetWindow as WidgetWindowType } from '../../src/main/widgetWindow.ts';
 import type { Win32 } from '../../src/main/win32.ts';
 
 /** The window records what is asked of it; `emit` plays an Electron event. */
@@ -32,6 +32,7 @@ export class BrowserWindow {
   getBounds() { return { ...this.bounds }; }
   setBounds(b) { this.bounds = { ...b }; }
   showInactive() { this.visible = true; this.calls.push('showInactive'); }
+  hide() { this.visible = false; this.calls.push('hide'); }
   focus() { this.focused = true; }
   setFocusable(on) { this.calls.push('setFocusable:' + on); if (!on) this.focused = false; }
   getNativeWindowHandle() { return Buffer.alloc(8, 1); }
@@ -55,7 +56,7 @@ export const fakeElectron = async () =>
   };
 
 /** The real WidgetWindow on a fake window. Emit 'closed' at the end: it stops the widget's timers. */
-export async function fakeWidget(o: { log?: Log; win32?: Win32 } = {}): Promise<{ w: WidgetWindowType; f: FakeWindow }> {
+export async function fakeWidget(o: { log?: Log; win32?: Win32; input?: PointerInput } = {}): Promise<{ w: WidgetWindowType; f: FakeWindow }> {
   const { WidgetWindow } = await import('../../src/main/widgetWindow.ts');
   const w = new WidgetWindow({
     preload: 'p',
@@ -64,6 +65,7 @@ export async function fakeWidget(o: { log?: Log; win32?: Win32 } = {}): Promise<
     win32: o.win32 ?? null,
     display: () => ({ monitor: 'primary', hideOnFullscreen: true, revealDelayMs: 0, hideDelayMs: 0 }),
     pollPointer: false,
+    ...(o.input ? { input: o.input } : {}),
   });
   return { w, f: (await fakeElectron()).BrowserWindow.last };
 }

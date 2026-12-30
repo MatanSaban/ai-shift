@@ -43,6 +43,8 @@ export interface Win32 {
    * pointer so -1 really arrives as (HWND)-1. Never activates anything.
    */
   insertAfter(hwnd: bigint, after: bigint): boolean;
+  /** Shows the page's view in the window (a child window of Chromium) again when it is hidden; false = it was not. Never activates anything. */
+  showView(hwnd: bigint): boolean;
 }
 
 /** One top-level window as the on-top guard sees it. Class names only, never titles. */
@@ -97,6 +99,8 @@ export function loadWin32(log: Log): Win32 | null {
     const GetWindow = user32.func('uintptr_t __stdcall GetWindow(uintptr_t h, uint32 cmd)');
     const IsWindowVisible = user32.func('bool __stdcall IsWindowVisible(uintptr_t h)');
     const IsIconic = user32.func('bool __stdcall IsIconic(uintptr_t h)');
+    const FindWindowExW = user32.func('uintptr_t __stdcall FindWindowExW(uintptr_t parent, uintptr_t after, str16 cls, str16 title)');
+    const ShowWindow = user32.func('bool __stdcall ShowWindow(uintptr_t h, int cmd)');
     const GetClassNameP = user32.func('int __stdcall GetClassNameW(uintptr_t hWnd, _Out_ uint8_t* buf, int n)');
     // the same SetWindowPos with a SIGNED insert-after, so HWND_TOPMOST (-1) / HWND_NOTOPMOST (-2) arrive as is
     const SetWindowPosZ = user32.func('__stdcall', 'SetWindowPos', 'bool', ['uintptr_t', 'intptr_t', 'int', 'int', 'int', 'int', 'uint32']);
@@ -197,6 +201,15 @@ export function loadWin32(log: Log): Win32 | null {
       insertAfter(hwnd, after) {
         // SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER
         return !!SetWindowPosZ(hwnd, after, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200);
+      },
+      showView(hwnd) {
+        const WS_VISIBLE = 0x10000000n;
+        const next = (after: bigint) => BigInt(FindWindowExW(hwnd, after, 'Chrome_RenderWidgetHostHWND', null) || 0);
+        const first = next(0n);
+        for (let h = first; h !== 0n; h = next(h)) if (BigInt(GetWindowLongPtrW(h, -16 /* GWL_STYLE */)) & WS_VISIBLE) return false;
+        if (first === 0n) return false;
+        ShowWindow(first, 8 /* SW_SHOWNA */);
+        return true;
       },
       makePopup(hwnd) {
         const GWL_STYLE = -16;

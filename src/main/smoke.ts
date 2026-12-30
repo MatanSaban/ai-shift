@@ -10,6 +10,8 @@
 // The window never takes focus (allowFocus: false), and with SHIFT_SMOKE_MONITOR=secondary
 // it sits on a secondary monitor, away from a widget that is in use.
 //
+// SHIFT_MOCK=awaiting is a run of its own: does a press on a card arrive after the window was hidden, or covered?
+//
 // A monitor that is switched on, off or over moves the window for a moment, and until Windows and Chromium agree about
 // the monitors again, the window is reported in the scale of another one (that took up to 3 s). What is read in such a
 // moment says nothing about AI-Shift. So a snapshot looks again, and a stage with the pointer is done again.
@@ -17,9 +19,10 @@ import { BrowserWindow, screen } from 'electron';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AppState } from '../shared/contract.ts';
-import { explorerExe } from '../engine/systemTools.ts';
+import { explorerExe, system32 } from '../engine/systemTools.ts';
 import type { OpenSigned } from '../engine/trust.ts';
 import type { Log } from './log.ts';
+import { nodeRequire } from './nodeRequire.ts';
 import { HWND_NOTOPMOST, HWND_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, type Win32, type ZWindow } from './win32.ts';
 import { isBlocker } from './onTop.ts';
 import type { PointerInput, WidgetWindow } from './widgetWindow.ts';
@@ -296,6 +299,10 @@ export async function runSmoke(o: SmokeOptions): Promise<SmokeReport> {
     await onTopChecks(h, o);
     return h.finish(fgBefore);
   }
+  if (o.scenario === 'awaiting') {
+    await clickChecks(h, o);
+    return h.finish(fgBefore);
+  }
 
   h.pointOutside();
   await h.snap('1-peek');
@@ -367,6 +374,94 @@ export async function runSmoke(o: SmokeOptions): Promise<SmokeReport> {
   if (o.onTop === 'also') await onTopChecks(h, o);
   return h.finish(fgBefore);
 }
+
+type Press = 'arrives' | 'dropped' | 'elsewhere';
+
+/**
+ * A press of the left button as Windows does it, without the cursor of the desktop: Windows says which window is at the
+ * point, that window is asked WM_MOUSEACTIVATE, and when its answer drops the press, no button message follows. The
+ * messages go to windows of this run only. `ask`: only the question, no button.
+ */
+function loadPress(own: bigint): (at: { x: number; y: number }, ask?: boolean) => Press {
+  const koffi = nodeRequire('koffi');
+  const user32 = koffi.load(system32(process.env, 'user32.dll'));
+  koffi.struct('SMOKE_POINT', { x: 'int32', y: 'int32' });
+  const WindowFromPoint = user32.func('uintptr_t __stdcall WindowFromPoint(SMOKE_POINT p)');
+  const ScreenToClient = user32.func('bool __stdcall ScreenToClient(uintptr_t h, _Inout_ SMOKE_POINT* p)');
+  const GetAncestor = user32.func('uintptr_t __stdcall GetAncestor(uintptr_t h, uint32 flags)');
+  const SendMessageW = user32.func('intptr_t __stdcall SendMessageW(uintptr_t h, uint32 msg, uintptr_t w, intptr_t l)');
+  const PostMessageW = user32.func('bool __stdcall PostMessageW(uintptr_t h, uint32 msg, uintptr_t w, intptr_t l)');
+  return (at, ask = false) => {
+    const px = screen.dipToScreenPoint(at);
+    const to = BigInt(WindowFromPoint(px));
+    if (BigInt(GetAncestor(to, 2 /* GA_ROOT */)) !== own) return 'elsewhere';
+    const answer = Number(SendMessageW(to, 0x0021 /* WM_MOUSEACTIVATE */, own, (0x0201 << 16) | 1 /* HTCLIENT */));
+    if (answer === 2 /* MA_ACTIVATEANDEAT */ || answer === 4 /* MA_NOACTIVATEANDEAT */) return 'dropped';
+    if (ask) return 'arrives';
+    const c = { ...px };
+    ScreenToClient(to, c);
+    const l = (c.y << 16) | (c.x & 0xffff);
+    PostMessageW(to, 0x0200 /* WM_MOUSEMOVE */, 0, l);
+    PostMessageW(to, 0x0201 /* WM_LBUTTONDOWN */, 1, l);
+    PostMessageW(to, 0x0202 /* WM_LBUTTONUP */, 0, l);
+    return 'arrives';
+  };
+}
+
+/**
+ * Do the buttons of a card that stays still work after the window was hidden for a fullscreen app, and after something
+ * lay over it for a while? (`click` of the harness calls the button in the page: it knows nothing about the window.)
+ */
+const clickChecks = (h: ReturnType<typeof harness>, o: SmokeOptions) => h.stage(async () => {
+  const own = o.widget.ownHwnd();
+  const close = await h.rect('.toast--awaiting .btn--ghost');
+  if (!o.win32 || own === null || !close) {
+    h.check('clicks: koffi and the card', false);
+    return;
+  }
+  const press = loadPress(own);
+  const size = JSON.stringify(h.win.getBounds());
+  /** Rests on the button, then presses it (or only asks). */
+  const onButton = async (ask?: boolean) => {
+    h.pointCenter(close);
+    await h.expectThrough('clicks: pointer on the button takes the mouse', false);
+    return press(o.pointer.p, ask);
+  };
+  const arrives = async (name: string) => {
+    const seen = await onButton(true);
+    h.check(`clicks: ${name}: a press arrives`, seen === 'arrives', seen);
+    h.pointOutside();
+    await wait(200);
+  };
+  await arrives('at the start');
+
+  h.win.hide();
+  await wait(1000);
+  h.win.showInactive();
+  await wait(1000);
+  await arrives('after the window was hidden and shown');
+
+  const b = h.win.getBounds();
+  const cover = new BrowserWindow({ x: b.x - 10, y: b.y, width: b.width + 20, height: b.height + 10, frame: false, show: false, focusable: false, skipTaskbar: true, resizable: false, hasShadow: false, alwaysOnTop: true, backgroundColor: '#101820', title: 'shift smoke helper' });
+  try {
+    cover.setAlwaysOnTop(true, 'screen-saver');
+    cover.showInactive();
+    cover.moveTop();
+    await wait(2500);
+  } finally {
+    cover.destroy();
+  }
+  await wait(1500);
+  await arrives('after another window lay over it');
+  h.check('clicks: the window kept its size meanwhile', JSON.stringify(h.win.getBounds()) === size, size);
+
+  const waiting = () => o.getState().transfers.filter((x) => x.state === 'awaiting_user').length;
+  const before = waiting();
+  const seen = await onButton();
+  for (let i = 0; i < 40 && waiting() === before; i++) await wait(50);
+  h.check('clicks: "Close" closes the card', before === 1 && waiting() === 0, `${seen}; hand-overs that wait: ${before} -> ${waiting()}`);
+  h.pointOutside();
+}, async () => undefined);
 
 /**
  * The on-top guard end to end. A tiny non-topmost, non-focusable helper window of the

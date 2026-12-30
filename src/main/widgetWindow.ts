@@ -75,6 +75,7 @@ export class WidgetWindow {
   // a close request counts only when AI-Shift itself is quitting (or Windows ends the session)
   private closeAllowed = false;
   private closeLog = new LogLimiter();
+  private viewLog = new LogLimiter();
 
   private o: WidgetWindowOptions;
 
@@ -229,6 +230,25 @@ export class WidgetWindow {
     if (h.insideChanged && this.o.pollPointer) this.send({ type: 'hover', inside: h.inside });
     // the pointer reached the widget (top of the screen): the bar must come up above a browser at once
     if (h.insideChanged && h.inside) this.keepOnTop('hover');
+    if (h.solid) this.keepClickable();
+  }
+
+  /**
+   * In a window that never takes the focus, a press arrives only through the page's view, a child window of Chromium:
+   * the window itself tells Windows to drop it. Chromium hides that view with the window, and also while something
+   * covers the window; with `backgroundThrottling: false` it comes back only when the window changes its size. A card
+   * that stays as it is would take no click any more. So the view is there whenever the pointer is on an opaque part.
+   */
+  private keepClickable(): void {
+    const own = this.ownHwnd();
+    if (!this.o.win32 || own === null) return;
+    try {
+      if (!this.o.win32.showView(own)) return;
+      const held = this.viewLog.take(Date.now());
+      if (held !== null) this.o.log('info', 'the page view was hidden, clicks would have been lost: shown again', held > 0 ? { suppressed: held } : undefined);
+    } catch (e) {
+      if (this.viewLog.take(Date.now()) !== null) this.o.log('warn', 'page view check failed', { error: String(e) });
+    }
   }
 
   private setFocusable(on: boolean): void {
