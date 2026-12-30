@@ -651,6 +651,17 @@ export function createEngine(opts: EngineOptions): Engine {
     }
   }
 
+  /**
+   * The page has no clock of its own, it counts with the `now` of the last state it got. So while a countdown runs it
+   * gets a state with every tick, and otherwise one a minute ("5 min ago"), also when nothing else changes.
+   */
+  function tick(): void {
+    runRules();
+    const t = now();
+    const counts = transfers.some((tr) => tr.info.state === 'countdown' && tr.info.startsAt !== null && tr.info.startsAt > t);
+    if (counts || (cached && Math.abs(t - cached.now) >= 60_000)) markDirty();
+  }
+
   // ---- transfers ---------------------------------------------------------------------------
 
   /**
@@ -1475,7 +1486,7 @@ export function createEngine(opts: EngineOptions): Engine {
     if (pr) log('info', 'presence', pr);
     else log('info', 'presence unavailable');
     runRules();
-    tickTimer = setInterval(runRules, tickMs);
+    tickTimer = setInterval(tick, tickMs);
     tickTimer.unref?.();
   }
 

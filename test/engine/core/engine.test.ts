@@ -161,6 +161,47 @@ test('auto: countdown timing with an injected clock, then running -> done', asyn
   await engine.stop();
 });
 
+test('the page gets a state every second of a countdown, and one a minute when nothing changes', async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ transfer: { onLimit: 'auto', countdownSec: 20 } }));
+  let now = Date.UTC(2026, 11, 5, 12, 0, 0);
+  const P = fake('claude', [account('claude:aaaa', { tasks: [stopped('t1', 'claude:aaaa', now - MIN)] }), account('claude:bbbb')]);
+  const engine = createEngine({ dataDir: dir, env: {}, now: () => now, launcher: createRecordingLauncher(), providers: [spec(P)], tickMs: 10 });
+  const left: (number | null)[] = []; // what the ring on the card shows
+  let last = engine.getState();
+  engine.subscribe((s) => {
+    last = s;
+    const tr = s.transfers[0];
+    const n = tr?.state === 'countdown' ? Math.ceil((tr.startsAt! - s.now) / 1000) : null;
+    if (n !== left.at(-1)) left.push(n);
+  });
+  await engine.start();
+  await until(() => left.at(-1) === 20);
+  await sleep(300); // the new move itself is saved
+  const saved = () => ['engine-state.json', 'activity.json', 'settings.json'].map((f) => fs.statSync(path.join(dir, f), { throwIfNoEntry: false })?.mtimeMs);
+  const before = saved();
+  left.length = 0;
+  for (let n = 19; n > 0; n--) {
+    now += 1000;
+    await until(() => left.at(-1) === n);
+  }
+  assert.deepEqual(left, Array.from({ length: 19 }, (_, i) => 19 - i));
+  await sleep(300);
+  assert.deepEqual(saved(), before, 'the seconds are for the page only: no file is written');
+  now += 1000;
+  await until(() => last.transfers[0].state === 'awaiting_user');
+
+  // "x min ago" on the card of the finished move
+  await sleep(150);
+  const quiet = last;
+  now += 30_000;
+  await sleep(150);
+  assert.equal(last, quiet, 'half a minute: nothing to tell');
+  now += 30_000;
+  await until(() => last.now === now);
+  await engine.stop();
+});
+
 test('auto: cancel inside the countdown means it never runs', async () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ transfer: { onLimit: 'auto', countdownSec: 20 } }));
