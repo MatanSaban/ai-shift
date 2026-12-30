@@ -27,7 +27,7 @@ const ROUTES: ContinueRoute[] = ['P', 'S'];
 
 let pipes = 0;
 
-function setup(t: TestContext, route: ContinueRoute | null | undefined, o: { fx?: ClaudeFixture; app?: boolean } = {}) {
+function setup(t: TestContext, route: ContinueRoute | null | undefined, o: { fx?: ClaudeFixture; app?: boolean; folderQuestionMs?: number } = {}) {
   const root = o.fx?.root ?? fs.realpathSync.native(tempDir('shift-autocontinue-'));
   const fx = o.fx ?? buildClaudeFixture(root, NOW);
   const env = { ...fx.env, SystemRoot: process.env.SystemRoot ?? 'C:\\Windows', ProgramFiles: path.join(root, 'Program Files'), SHIFT_CONTINUE_PIPE: `\\\\.\\pipe\\ai-shift-tests-p${process.pid}-${++pipes}` };
@@ -48,7 +48,7 @@ function setup(t: TestContext, route: ContinueRoute | null | undefined, o: { fx?
   const autoContinue: ClaudeProviderOptions['autoContinue'] = route === undefined ? undefined : { route, program: path.join(fx.localAppData, programPath()) };
   const p = createClaudeProvider(
     { dataDir, env, now: () => NOW, log: (_l, m, d) => void logs.push({ m, d }), launcher, onChange() {} },
-    { probe: fx.probe, trust: fx.trust, homeClaudeDir: fx.homeClaudeDir, watch: false, cliUsage: { enabled: false }, desktopExe: fx.desktopExe, ...(autoContinue ? { autoContinue } : {}) },
+    { probe: fx.probe, trust: fx.trust, homeClaudeDir: fx.homeClaudeDir, watch: false, cliUsage: { enabled: false }, desktopExe: fx.desktopExe, folderQuestionMs: o.folderQuestionMs, ...(autoContinue ? { autoContinue } : {}) },
   );
   t.after(() => p.stop());
   const move = (wake?: boolean) => {
@@ -122,11 +122,13 @@ test('why it did not ring goes with the answer; the app that cannot be opened ta
   assert.deepEqual([none.opened.length, none.bells(), none.p.autoContinue!.ringOf(B, TASK_STOPPED)], [1, [], null]);
 });
 
-test('the folder of the conversation is gone: the link opens as ever, nothing rings, and the answer names the project folder', async (t) => {
-  const s = await ready(t, 'P');
+const rings = { state: 'running', detail: 'transfer.auto_continue', prompt: 'my own words' };
+const asks = (originFolder: string | null) => ({ state: 'awaiting_user', detail: 'transfer.folder_gone', prompt: 'my own words', originFolder });
+
+/** A conversation whose folder can be gone: `project` is there, `gone` is not. */
+async function withFolders(t: TestContext, o: Parameters<typeof setup>[2] = {}) {
+  const s = await ready(t, 'P', o);
   await s.p.autoContinue!.enable();
-  const rings = { state: 'running', detail: 'transfer.auto_continue', prompt: 'my own words' };
-  const asks = (originFolder: string | null) => ({ state: 'awaiting_user', detail: 'transfer.folder_gone', prompt: 'my own words', originFolder });
   const project = path.join(s.fx.root, 'work', 'demo-project');
   const gone = path.join(project, 'worktrees', 'gone-1');
   fs.mkdirSync(project);
@@ -148,7 +150,11 @@ test('the folder of the conversation is gone: the link opens as ever, nothing ri
     s.p.autoContinue!.drop(B, TASK_STOPPED);
     return [r, link.split(', ')[1]];
   };
+  return { ...s, project, gone, starts, origin, move };
+}
 
+test('the folder of the conversation is gone: the link opens as ever, nothing rings, and the answer names the project folder', async (t) => {
+  const { project, gone, starts, origin, move, ...s } = await withFolders(t);
   origin(project);
   starts(gone);
   assert.deepEqual(await move(true), [asks(project), 'bells: 0'], 'after a limit');
@@ -182,6 +188,82 @@ test('the folder of the conversation is gone: the link opens as ever, nothing ri
     fs.rmSync(file);
   }
   assert.deepEqual((await move(true))[0], asks(project), 'and without it the app asks again');
+});
+
+test('only a folder on a drive is asked about on the disk: one on a server or without a drive letter says nothing', async (t) => {
+  const { project, gone, starts, origin, move } = await withFolders(t);
+  const { stat } = fs.promises;
+  const far = '\\\\server.invalid\\share\\demo-app';
+  const noDrive = project.slice(2).replaceAll('\\', '/'); // Windows finds it: on the drive that is the current one
+  const asked: string[] = [];
+  t.mock.method(fs.promises, 'stat', async (p: string) => {
+    asked.push(p);
+    if (p === far) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+    return stat(p);
+  });
+
+  // the folder of the conversation: the move is like any other
+  origin(project);
+  for (const cwd of [far, `${noDrive}/gone`]) {
+    starts(cwd);
+    assert.deepEqual(await move(true), [rings, 'bells: 1'], cwd);
+    starts(project, cwd);
+    assert.deepEqual(await move(true), [rings, 'bells: 1'], `later ${cwd}`);
+  }
+  assert.deepEqual(asked, []);
+
+  // the project folder: not known
+  starts(gone);
+  for (const cwd of [far, noDrive]) {
+    origin(cwd);
+    assert.deepEqual(await move(true), [asks(null), 'bells: 0'], cwd);
+  }
+  assert.deepEqual(asked, [gone, gone]);
+});
+
+test('a transcript that does not come to an end: after a while the move goes as any other, and nobody reads on', async (t) => {
+  const LIMIT = 300;
+  const { gone, starts, move, ...s } = await withFolders(t, { folderQuestionMs: LIMIT });
+  starts(gone);
+  const { open } = fs.promises;
+  const file = { opened: 0, reads: 0, closed: 0 };
+  let read: (buffer: Buffer) => Promise<unknown> = async () => {};
+  t.mock.method(fs.promises, 'open', async (p: string, ...more: []) => {
+    if (p !== s.fx.transcript) return open(p, ...more);
+    file.opened++;
+    return { read: async (buffer: Buffer) => { file.reads++; await read(buffer); return { bytesRead: buffer.length, buffer }; }, close: async (): Promise<void> => { file.closed++; } };
+  });
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  // there is always more
+  read = async (buffer) => {
+    await wait(5);
+    buffer.fill('x').write('\n', buffer.length - 1);
+  };
+  const since = performance.now();
+  assert.deepEqual(await move(true), [rings, 'bells: 1']);
+  assert.ok(performance.now() - since >= LIMIT - 20);
+  await wait(100);
+  const { reads } = file;
+  assert.ok(reads > 1);
+  assert.deepEqual([file.opened, file.closed], [1, 1]);
+  await wait(100);
+  assert.equal(file.reads, reads);
+
+  // the disk does not answer; when it does, long after that, the file is closed
+  let answer = (): void => {};
+  read = () => new Promise<void>((r) => { answer = r; });
+  Object.assign(file, { opened: 0, reads: 0, closed: 0 });
+  assert.deepEqual(await move(true), [rings, 'bells: 1']);
+  answer();
+  await wait(50);
+  assert.deepEqual(file, { opened: 1, reads: 1, closed: 1 });
+
+  // the other account has a record of it: nobody has to read the transcript
+  s.record(TASK_STOPPED, {});
+  Object.assign(file, { opened: 0, reads: 0, closed: 0 });
+  assert.deepEqual(await move(true), [rings, 'bells: 1']);
+  assert.deepEqual(file, { opened: 0, reads: 0, closed: 0 });
 });
 
 test('the folder of a conversation in its transcript: a long line, a line without an end, another conversation, no file', async () => {

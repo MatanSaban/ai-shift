@@ -681,6 +681,7 @@ const he = {
   // a moved conversation whose folder is gone: the Claude app asks for a folder (the path follows the text)
   'transfer.folder_gone': 'התיקייה שבה השיחה התחילה כבר לא קיימת, ולכן אפליקציית Claude תבקש לבחור תיקייה. צריך ללחוץ שם על "Choose folder" ולבחור את התיקייה הזו:',
   'transfer.folder_gone_unknown': 'התיקייה שבה השיחה התחילה כבר לא קיימת, ולכן אפליקציית Claude תבקש לבחור תיקייה. צריך ללחוץ שם על "Choose folder" ולבחור את התיקייה של הפרויקט',
+  'transfer.folder_gone_then': 'אחרי בחירת התיקייה ממשיכים כרגיל: לאשר באפליקציית Claude את העברת השיחה אם היא מבקשת, להדביק את ההנחיה ולשלוח',
   'folder.copy': 'העתקת נתיב התיקייה',
   'activity.transfer_folder_gone': '"{task}" נפתחה ב-{to}. התיקייה שבה השיחה התחילה כבר לא קיימת, ולכן אפליקציית Claude תבקש לבחור תיקייה. צריך ללחוץ שם על "Choose folder" ולבחור את התיקייה הזו:',
   'activity.transfer_folder_gone_unknown': '"{task}" נפתחה ב-{to}. התיקייה שבה השיחה התחילה כבר לא קיימת, ולכן אפליקציית Claude תבקש לבחור תיקייה. צריך ללחוץ שם על "Choose folder" ולבחור את התיקייה של הפרויקט',
@@ -1365,6 +1366,7 @@ const en: Record<Key, string> = {
   // a moved conversation whose folder is gone: the Claude app asks for a folder (the path follows the text)
   'transfer.folder_gone': 'The folder this conversation started in no longer exists, so the Claude app will ask for a folder. Click "Choose folder" there and pick this folder:',
   'transfer.folder_gone_unknown': 'The folder this conversation started in no longer exists, so the Claude app will ask for a folder. Click "Choose folder" there and pick the project\'s folder',
+  'transfer.folder_gone_then': 'After choosing the folder, go on as usual: approve the move in the Claude app if it asks, paste the prompt and send it',
   'folder.copy': 'Copy folder path',
   'activity.transfer_folder_gone': '"{task}" opened on {to}. The folder this conversation started in no longer exists, so the Claude app will ask for a folder. Click "Choose folder" there and pick this folder:',
   'activity.transfer_folder_gone_unknown': '"{task}" opened on {to}. The folder this conversation started in no longer exists, so the Claude app will ask for a folder. Click "Choose folder" there and pick the project\'s folder',

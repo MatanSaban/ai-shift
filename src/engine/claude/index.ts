@@ -19,7 +19,7 @@ import type {
   WindowKind,
 } from '../../shared/contract.ts';
 import { DEV } from '../../shared/build.ts';
-import { compareVersions, id8, readJson, writeJsonAtomic, errKey, errText, ensureDir, folderExists, folderGone, isInside, lateNote, QUIT_GRACE_MS } from '../util.ts';
+import { compareVersions, id8, readJson, writeJsonAtomic, errKey, errText, ensureDir, folderExists, folderGone, isInside, lateNote, onDrive, QUIT_GRACE_MS } from '../util.ts';
 import { requireSeatFolder } from '../dataFolder.ts';
 import { deleteSeatFolder } from '../seatFolders.ts';
 import { conversationTitle, signInTitle } from '../texts.ts';
@@ -82,6 +82,8 @@ export interface ClaudeProviderOptions {
   profileScan?: { idleMs?: number; pendingMs?: number };
   /** how long the folder of a conversation may take to answer (tests) */
   folderAnswerMs?: number;
+  /** how long it may take to find out whether the app will ask for a folder (tests) */
+  folderQuestionMs?: number;
   /** the automatic continue in tests: another route than the build's, another program than the one that runs */
   autoContinue?: { route: ContinueRoute | null; program?: string; sleep?: (ms: number) => Promise<void> };
 }
@@ -142,6 +144,8 @@ const HISTORY_MISMATCH_POINTS = 15;
 const LIFT_KEEP_MS = 8 * 24 * 3600_000;
 /** agent folders are only looked at for sessions active within this window */
 const AGENT_RECENT_MS = 24 * 3600_000;
+/** A move waits this long at most for the answer whether the app will ask for a folder; the transcript can be long, or on a slow disk. */
+const FOLDER_QUESTION_MS = 15_000;
 
 function slug(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'x';
@@ -1177,24 +1181,42 @@ export function createClaudeProvider(ctx: ProviderContext, opts: ClaudeProviderO
    * Will the Claude app of this account ask for a folder ("Can't find ...") when it opens this conversation? It does so
    * when it has no record of the conversation yet and the folder it reads out of the transcript is gone from the disk.
    * `origin` = the project folder, by the record of the account the conversation comes from; null = that one is unknown
-   * or not there either. null = the app will not ask, or nothing certain says so: then the move is like any other.
+   * or not there either. null = the app will not ask, or nothing certain says so in time: then the move is like any other.
    */
   async function folderQuestion(to: AccountEntry, task: TaskState): Promise<{ origin: string | null } | null> {
+    const stop = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((r) => {
+      timer = setTimeout(() => {
+        stop.abort(); // nobody reads on for an answer that comes too late
+        r(null);
+      }, opts.folderQuestionMs ?? FOLDER_QUESTION_MS);
+    });
+    try {
+      return await Promise.race([askForFolder(to, task, stop.signal), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function askForFolder(to: AccountEntry, task: TaskState, stop: AbortSignal): Promise<{ origin: string | null } | null> {
+    // the records first: with one of them nobody has to read the whole transcript
+    if (!to.profile || await hasRecord(to.profile, to.uuid, task.id, stop)) return null;
     const file = locator.find(task.id, task.cwd);
-    if (!file || !to.profile || !await folderGone(await importFolder(file, task.id), opts.folderAnswerMs)) return null;
-    if (await hasRecord(to.profile, to.uuid, task.id)) return null;
+    if (!file || !await folderGone(await importFolder(file, task.id, stop), opts.folderAnswerMs)) return null;
     const from = accountById(task.accountId)?.uuid.toLowerCase();
     const origin = copiesOf(task.id.toLowerCase()).find((c) => c.account === from)?.info.originCwd ?? null;
-    return { origin: await folderExists(origin, opts.folderAnswerMs) ? origin : null };
+    return { origin: onDrive(origin) && await folderExists(origin, opts.folderAnswerMs) ? origin : null };
   }
 
   /** Does the app of this profile have a record of this conversation in this account? Also an old or an archived one counts. */
-  async function hasRecord(profile: ClaudeProfile, account: string, cliSessionId: string): Promise<boolean> {
+  async function hasRecord(profile: ClaudeProfile, account: string, cliSessionId: string, stop: AbortSignal): Promise<boolean> {
     const root = path.join(profile.dataDir, 'claude-code-sessions', account);
     for (const org of listDirs(root)) {
       const names = await fs.promises.readdir(path.join(root, org)).catch((): string[] => []);
       if (names.includes(`local_${cliSessionId}.json`)) return true;
       for (const n of names) {
+        if (stop.aborted) return false;
         if (!n.startsWith('local_') || !n.endsWith('.json')) continue;
         try {
           if (parseSessionRecord(JSON.parse(await fs.promises.readFile(path.join(root, org, n), 'utf8')), 0)?.cliSessionId === cliSessionId) return true;

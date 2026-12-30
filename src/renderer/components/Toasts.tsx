@@ -239,8 +239,9 @@ export function ToastCard({ toast, onHide }: { toast: Toast; onHide(key: string)
           <p class="toast__text">
             <Rich text={(p) => t('notice.awaiting_title', p)} params={{ task: task?.title ?? (typeof toast.notice?.params?.task === 'string' ? toast.notice.params.task : tr.taskId), to: accountLabel(state, tr.toAccountId) }} />
           </p>
-          <p class="toast__sub">{(!folderGone(tr) && maybeKey(t, tr.detail)) || t('transfer.awaiting_takeover')}</p>
+          {/* a folder that is gone is what the app asks for first */}
           <FolderGone tr={tr} line="toast__sub is-warn" />
+          <p class="toast__sub">{folderGone(tr) ? t('transfer.folder_gone_then') : maybeKey(t, tr.detail) || t('transfer.awaiting_takeover')}</p>
           {draft?.auto ? <p class="toast__sub" data-act="draft-auto">{t('draft.auto')}</p> : null}
           {draft && draft.behind > 0 ? <p class="toast__sub" data-act="draft-behind">{draft.behind === 1 ? t('draft.behind_one') : t('draft.behind_many', { n: draft.behind })}</p> : null}
           {draft && toast.reminder ? <p class="toast__sub is-warn" data-act="draft-reminder">{t('draft.reminder')}</p> : null}

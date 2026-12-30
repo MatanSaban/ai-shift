@@ -65,9 +65,12 @@ export async function folderExists(dir: string | null, limitMs = FOLDER_ANSWER_M
   return (await askFolder(dir, limitMs)) === 'there';
 }
 
-/** Is it certain that there is no folder at this path? No answer in time does not say so. */
+/** A path with a drive letter. Of a folder on a server, or below no drive, the disk of this PC says nothing certain. */
+export const onDrive = (dir: string | null): boolean => dir !== null && /^[A-Za-z]:[\\/]/.test(dir);
+
+/** Is it certain that there is no folder at this path? No answer in time does not say so, and only a drive is asked. */
 export async function folderGone(dir: string | null, limitMs = FOLDER_ANSWER_MS): Promise<boolean> {
-  return (await askFolder(dir, limitMs)) === 'gone';
+  return onDrive(dir) && (await askFolder(dir, limitMs)) === 'gone';
 }
 
 async function askFolder(dir: string | null, limitMs: number): Promise<FolderAnswer> {

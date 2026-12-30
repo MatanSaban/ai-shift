@@ -43,13 +43,16 @@ test('the card, the row and the activity line: what the app asks for, the path l
   }
 });
 
-test('the card keeps its own step and its own buttons', async () => {
+test('the card says the steps in their order, the folder first, and keeps its buttons', async () => {
   const state = buildScenario('foldergone', FROZEN_NOW);
   const p = await openPage('ToastCard', 'components/Toasts.tsx', card(state, 'awaiting'));
   for (const lang of LANGS) {
     const t = makeT(lang, true);
     p.show(state, lang);
-    for (const k of ['transfer.awaiting_takeover', 'notice.copy_prompt', 'notice.dismiss', 'folder.copy'] as const) assert.ok(p.text().includes(t(k)), k);
+    const steps = [t('transfer.folder_gone'), FOLDER, t('transfer.folder_gone_then'), t('notice.copy_prompt')].map((x) => p.text().indexOf(x));
+    assert.ok(steps[0] >= 0 && steps.every((at, i) => i === 0 || at > steps[i - 1]), String(steps));
+    for (const k of ['notice.dismiss', 'folder.copy'] as const) assert.ok(p.text().includes(t(k)), k);
+    assert.ok(!p.text().includes(t('transfer.awaiting_takeover')), 'not the steps of a move that the app takes over at once');
   }
 });
 
@@ -59,6 +62,7 @@ test('the project folder is not known: the same words without a path and without
   for (const lang of LANGS) {
     p.show(state, lang);
     assert.deepEqual([parts(p), p.text(p.all('folder-gone')[0])], [['folder-gone'], makeT(lang, true)('transfer.folder_gone_unknown')]);
+    assert.ok(p.text().includes(makeT(lang, true)('transfer.folder_gone_then')));
   }
 });
 
@@ -76,7 +80,7 @@ test('every other move, and this one when it is over: nothing of it', async () =
   const p = await openPage('ToastCard', 'components/Toasts.tsx');
   for (const [state, kind] of [[buildScenario('awaiting', FROZEN_NOW), 'awaiting'], [buildScenario('handoffs', FROZEN_NOW), 'awaiting_group'], [buildScenario('drafts', FROZEN_NOW), 'awaiting']] as const) {
     p.show(state, 'en', card(state, kind));
-    assert.deepEqual(parts(p), []);
+    assert.deepEqual([parts(p), p.text().includes(makeT('en', true)('transfer.folder_gone_then'))], [[], false]);
   }
   const over = changed('foldergone', (tr) => ({ ...tr, state: 'done', detail: 'transfer.opened_app' }));
   const row = await openPage('AccountPanel', 'components/AccountPanel.tsx', { account: over.accounts.find((a) => a.id === ACC_A), phase: 'in', onClose: nothing, onAdd: nothing, onEditing: nothing });

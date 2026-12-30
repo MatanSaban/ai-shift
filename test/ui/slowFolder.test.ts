@@ -96,7 +96,7 @@ test('is the folder there? A file, a path without a drive and no answer in time 
   for (const [p, there] of asked) assert.equal(await folderExists(p), there, String(p));
   // gone is said only when Windows says so
   for (const p of [file, path.join(dir, 'none'), path.join(file, 'below')]) assert.equal(await folderGone(p), true, p);
-  for (const p of [dir, 'demo-app', '', null]) assert.equal(await folderGone(p), false, String(p));
+  for (const p of [dir, 'demo-app', '/home/demo/none', '', null]) assert.equal(await folderGone(p), false, String(p));
 
   const { far, asked: questions } = silentServer(t, 'two', 0);
   assert.deepEqual(await Promise.all([folderExists(far, 50), folderExists(far, 50)]), [false, false]);

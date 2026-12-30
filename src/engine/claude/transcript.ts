@@ -80,9 +80,9 @@ export function readTailLines(file: string, maxBytes: number = TAIL_BYTES): stri
  * The folder the Claude app puts a conversation into when it takes it over by its transcript: the one of the newest
  * `relocated` line of this conversation, else the first folder in it. That can be another one than the conversation
  * works in now, for example when its worktree was made anew. All of the file is read (it can have many MB), in the
- * background and piece by piece. null = no folder in it, or the file cannot be read.
+ * background and piece by piece, until `stop` ends it. null = no folder in it, or the file was not read to its end.
  */
-export async function importFolder(file: string, cliSessionId: string): Promise<string | null> {
+export async function importFolder(file: string, cliSessionId: string, stop?: AbortSignal): Promise<string | null> {
   let first: string | null = null;
   let relocated: string | null = null;
   const look = (lines: Buffer): void => {
@@ -104,6 +104,7 @@ export async function importFolder(file: string, cliSessionId: string): Promise<
     fh = await fs.promises.open(file, 'r');
     let rest: Buffer[] = []; // the pieces of a line that has no end yet
     for (;;) {
+      if (stop?.aborted) return null;
       const { bytesRead, buffer } = await fh.read(Buffer.allocUnsafe(1024 * 1024), 0, 1024 * 1024, null);
       if (!bytesRead) break;
       const end = buffer.lastIndexOf(10, bytesRead - 1) + 1;
