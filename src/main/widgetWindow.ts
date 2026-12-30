@@ -259,9 +259,13 @@ export class WidgetWindow {
       this.win.focus();
     } else {
       const hadFocus = this.win.isFocused();
+      const inFront = hadFocus ? null : w32?.foregroundHwnd() ?? null;
       this.win.setFocusable(false);
       // Give the keyboard back to the window the user was working in before the settings panel opened.
       if (hadFocus && this.prevForeground !== null && w32) w32.setForeground(this.prevForeground);
+      // Electron also takes the focus off a window that does not have it, and the next window below comes to the front:
+      // the one the user works in now stays there.
+      if (inFront !== null && w32 && w32.foregroundHwnd() !== inFront) w32.setForeground(inFront);
       this.prevForeground = null;
     }
   }
