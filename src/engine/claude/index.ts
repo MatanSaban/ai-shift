@@ -1202,6 +1202,7 @@ export function createClaudeProvider(ctx: ProviderContext, opts: ClaudeProviderO
   async function askForFolder(to: AccountEntry, task: TaskState, stop: AbortSignal): Promise<{ origin: string | null } | null> {
     // the records first: with one of them nobody has to read the whole transcript
     if (!to.profile || await hasRecord(to.profile, to.uuid, task.id, stop)) return null;
+    if (stop.aborted) return null; // too late: nothing more is asked of the disk
     const file = locator.find(task.id, task.cwd);
     if (!file || !await folderGone(await importFolder(file, task.id, stop), opts.folderAnswerMs)) return null;
     const from = accountById(task.accountId)?.uuid.toLowerCase();

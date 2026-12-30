@@ -72,8 +72,9 @@ browser, and only when you click them.
 
 What it keeps is in `%LOCALAPPDATA%\AI-Shift`:
 
-- the settings, the latest usage numbers, the moves that wait or ended in the last 3 days, and the last 200 activities:
-  with the names of conversations and, for a move whose folder is gone, the path of the project folder to choose;
+- the settings, the latest usage numbers, the last 200 activities, and the moves that wait or ended in the last 3 days
+  with the prompt that was handed over. These hold the names of conversations, and they can hold the path of a working
+  folder or a project folder;
 - summaries of moved conversations, for 7 days: from the end of the move, or from when they were made if there was no
   move. A move that waits in a draft which you do not send is cancelled after 7 days, with those that wait behind it;
 - log files, for 14 days, and working copies of Codex conversations, which are deleted right after they were read;

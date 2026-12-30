@@ -265,7 +265,7 @@ export class WidgetWindow {
       if (hadFocus && this.prevForeground !== null && w32) w32.setForeground(this.prevForeground);
       // Electron also takes the focus off a window that does not have it, and the next window below comes to the front:
       // the one the user works in now stays there.
-      if (inFront !== null && w32 && w32.foregroundHwnd() !== inFront) w32.setForeground(inFront);
+      if (inFront !== null && inFront !== this.ownHwnd() && w32 && w32.foregroundHwnd() !== inFront) w32.setForeground(inFront);
       this.prevForeground = null;
     }
   }
