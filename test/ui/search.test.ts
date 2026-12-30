@@ -348,6 +348,7 @@ test('in the browser: Escape, the keyboard, a mouse that leaves, and nothing typ
   await closed();
 
   // one account: opened without the keyboard as before; the field takes it; the name editor and the field hand it over
+  await mouse(true); // it was on the field: without the panel the bar would hide before a slow computer clicks
   await page.locator(`.bar [data-account="${ACC_A}"]`).click();
   await input.waitFor();
   await waitKeyboard(false, 'the panel of an account');

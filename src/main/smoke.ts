@@ -11,6 +11,7 @@
 // it sits on a secondary monitor, away from a widget that is in use.
 //
 // SHIFT_MOCK=awaiting is a run of its own: does a press on a card arrive after the window was hidden, or covered?
+// With SHIFT_SMOKE_SEARCH=1 as well it is another one: searching by title, and what the window is meanwhile.
 //
 // A monitor that is switched on, off or over moves the window for a moment, and until Windows and Chromium agree about
 // the monitors again, the window is reported in the scale of another one (that took up to 3 s). What is read in such a
@@ -299,6 +300,10 @@ export async function runSmoke(o: SmokeOptions): Promise<SmokeReport> {
     await onTopChecks(h, o);
     return h.finish(fgBefore);
   }
+  if (process.env.SHIFT_SMOKE_SEARCH === '1') {
+    await searchChecks(h, o);
+    return h.finish(fgBefore);
+  }
   if (o.scenario === 'awaiting') {
     await clickChecks(h, o);
     return h.finish(fgBefore);
@@ -462,6 +467,170 @@ const clickChecks = (h: ReturnType<typeof harness>, o: SmokeOptions) => h.stage(
   h.check('clicks: "Close" closes the card', before === 1 && waiting() === 0, `${seen}; hand-overs that wait: ${before} -> ${waiting()}`);
   h.pointOutside();
 }, async () => undefined);
+
+/** What the page shows of a search. */
+interface Found {
+  /** the open panel ('search', 'account'), and whether what is typed goes into its search field */
+  panel: string | null;
+  typing: boolean;
+  text: string | null;
+  titles: string[];
+  marks: string[];
+  /** the line that stands there without a match, or without words */
+  line: string | null;
+}
+
+/**
+ * Searching by title, in one account and in all of them (SHIFT_MOCK=awaiting, for the card at the end). The presses are
+ * those of `loadPress`; what is typed are input events of the page of this window, never the keyboard of the desktop.
+ *
+ * The window becomes focusable here as it does for the user, but the window in front stays there: `focus` does nothing;
+ * `setFocusable` is called while the window is hidden, as Electron otherwise puts the next window below it in front;
+ * and a press while it is focusable goes to the page alone, as Windows would activate the window.
+ */
+async function searchChecks(h: ReturnType<typeof harness>, o: SmokeOptions) {
+  const own = o.widget.ownHwnd();
+  const { win32 } = o;
+  if (!win32 || own === null) {
+    h.check('search: koffi', false);
+    return;
+  }
+  let focused = 0;
+  h.win.on('focus', () => { focused++; });
+  h.win.focus = () => undefined;
+  const setFocusable = h.win.setFocusable.bind(h.win);
+  h.win.setFocusable = (on) => {
+    h.win.hide();
+    setFocusable(on);
+    h.win.showInactive();
+  };
+  (o.widget as unknown as { o: { allowFocus?: boolean } }).o.allowFocus = true;
+  const press = loadPress(own);
+
+  const until = async (is: () => boolean | Promise<boolean>) => {
+    for (const t0 = Date.now(); Date.now() - t0 < 4000; await wait(50)) if (await is()) return true;
+    return false;
+  };
+  const found = () => js<Found>(h.win, `(() => {
+    const panel = document.querySelector('.panel.is-in');
+    const all = (sel) => [...(panel?.querySelectorAll(sel) ?? [])].map((x) => x.textContent);
+    const field = panel?.querySelector('[data-act="search-field"]') ?? null;
+    return { panel: panel ? (panel.classList.contains('panel--search') ? 'search' : 'account') : null, typing: field !== null && document.activeElement === field, text: field?.value ?? null, titles: all('.task__title'), marks: all('.task__title mark'), line: all('[data-act="search-hint"], [data-act="search-none"]')[0] ?? null };
+  })()`);
+  /** The page shows this. */
+  const shows = async (name: string, is: (f: Found) => boolean) => {
+    let f = await found();
+    const ok = await until(async () => is(f = await found()));
+    h.check(`search: ${name}`, ok, JSON.stringify(f));
+  };
+  const WS_EX_NOACTIVATE = 0x08000000n;
+  /** The window can take the keyboard, or cannot: as Windows sees it, and as Electron does. */
+  const focusable = async (want: boolean, when: string) => {
+    const ok = await until(() => ((win32.exStyle(own) & WS_EX_NOACTIVATE) === 0n) === want && h.win.isFocusable() === want);
+    h.check(`search: ${when}: the window is ${want ? '' : 'not '}focusable`, ok, `ex=0x${win32.exStyle(own).toString(16)} isFocusable=${h.win.isFocusable()}`);
+  };
+  /** Rests on the first of these elements, then presses it. `inPage`: only the page gets the press. */
+  const pressOn = async (sel: string, name: string, inPage = false) => {
+    const r = await h.rect(sel);
+    if (!r) return h.check(`search: ${name} is there`, false, sel);
+    h.pointCenter(r);
+    await h.expectThrough(`search: pointer on ${name} takes the mouse`, false);
+    await wait(150);
+    if (inPage) {
+      const at = { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), button: 'left', clickCount: 1 } as const;
+      for (const type of ['mouseDown', 'mouseUp'] as const) h.win.webContents.sendInputEvent({ type, ...at });
+      return;
+    }
+    const seen = press(o.pointer.p);
+    h.check(`search: a press on ${name} arrives`, seen === 'arrives', seen);
+  };
+  const key = (keyCode: string) => {
+    h.win.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+    if (keyCode.length === 1) h.win.webContents.sendInputEvent({ type: 'char', keyCode });
+    h.win.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+  };
+  const type = (text: string) => { for (const c of text) key(c); };
+  /** The titles with this text, in one account or in all of them; the order is the page's own. */
+  const titles = (text: string, accountId?: string) => o.getState().accounts.filter((a) => !accountId || a.id === accountId).flatMap((a) => a.tasks.map((t) => t.title)).filter((t) => t.toLowerCase().includes(text));
+  const same = (a: string[], b: string[]) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+  /** Only the titles with this text are listed, and it is marked in each of them. */
+  const lists = (f: Found, text: string, accountId?: string) => {
+    const want = titles(text, accountId);
+    return f.text === text && want.length > 0 && want.length < titles('', accountId).length && same(f.titles, want) && f.marks.length >= want.length && f.marks.every((m) => m.toLowerCase() === text);
+  };
+  const again = async () => {
+    for (let i = 0; i < 2; i++) {
+      o.widget.send({ type: 'escape' });
+      await wait(500);
+    }
+  };
+
+  // all accounts, from the bar
+  await h.stage(async () => {
+    await h.reveal();
+    await focusable(false, 'the bar');
+    await pressOn('.bar [data-act="search"]', 'the button in the bar');
+    await shows('the panel of all accounts opens, ready to type in', (f) => f.panel === 'search' && f.typing && f.text === '' && f.line !== null);
+    await focusable(true, 'the panel of all accounts');
+    await wait(600);
+    type('the');
+    await shows('all accounts: only what matches is listed, and marked', (f) => lists(f, 'the'));
+    await h.snap('search-all');
+    key('Escape');
+    await shows('all accounts: the first Escape empties the field, the panel stays', (f) => f.panel === 'search' && f.typing && f.text === '' && f.titles.length === 0);
+    await focusable(true, 'after the first Escape');
+    type('penguin');
+    await shows('all accounts: one line when nothing matches', (f) => f.text === 'penguin' && f.titles.length === 0 && f.line !== null);
+    await h.snap('search-all-none');
+    key('Escape');
+    await shows('all accounts: Escape empties the field again', (f) => f.panel === 'search' && f.text === '');
+    key('Escape');
+    await shows('all accounts: Escape in an empty field closes the panel', (f) => f.panel === null);
+    await focusable(false, 'the panel of all accounts is closed');
+  }, again);
+
+  // one account
+  await h.stage(async () => {
+    await wait(700);
+    await h.reveal();
+    const id = await js<string | null>(h.win, `document.querySelector('.bar [data-act="chip"]')?.dataset.account ?? null`) ?? '';
+    const every = titles('', id);
+    await pressOn('.bar [data-act="chip"]', 'the first account');
+    await shows('one account: its panel lists everything', (f) => f.panel === 'account' && !f.typing && f.text === '' && same(f.titles, every));
+    await focusable(false, 'the panel of an account, its field not in use');
+    await wait(600);
+    await pressOn('.panel [data-act="search-field"]', 'the field');
+    await shows('one account: the field is in use', (f) => f.typing);
+    await focusable(true, 'the field of an account in use');
+    type('מסלול');
+    await shows('one account: only what matches is listed, and marked', (f) => lists(f, 'מסלול', id));
+    await h.snap('search-account');
+    await pressOn('.panel .eyebrow__count', 'something beside the field', true);
+    await focusable(false, 'after a press beside the field');
+    await shows('one account: the text and the list stay', (f) => lists(f, 'מסלול', id));
+    await pressOn('.panel [data-act="search-field"]', 'the field again');
+    await focusable(true, 'the field in use again');
+    key('Escape');
+    await shows('one account: the first Escape brings everything back, the panel stays', (f) => f.panel === 'account' && f.text === '' && same(f.titles, every));
+    key('Escape');
+    await shows('one account: the next Escape closes the panel', (f) => f.panel === null);
+    await focusable(false, 'the panel of the account is closed');
+  }, again);
+
+  // a card after all of this
+  await h.stage(async () => {
+    h.pointOutside();
+    await wait(o.hideDelayMs + 900);
+    const waiting = () => o.getState().transfers.filter((x) => x.state === 'awaiting_user').length;
+    const before = waiting();
+    await pressOn('.toast--awaiting .btn--ghost', '"Close" on the card');
+    await until(() => waiting() !== before);
+    h.check('search: afterwards "Close" closes the card', before === 1 && waiting() === 0, `hand-overs that wait: ${before} -> ${waiting()}`);
+    await focusable(false, 'at the end');
+    h.pointOutside();
+  }, async () => undefined);
+  h.check('search: the window never got the focus', focused === 0, `${focused} time(s)`);
+}
 
 /**
  * The on-top guard end to end. A tiny non-topmost, non-focusable helper window of the
